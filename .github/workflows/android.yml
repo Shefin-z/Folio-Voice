@@ -24,6 +24,8 @@ jobs:
       - name: Install Android build packages
         run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
       - name: Build and test
+        env:
+          ROBOLECTRIC_REPO: https://maven-central.storage-download.googleapis.com/maven2
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug :app:testDebugUnitTest :app:lintDebug --stacktrace

@@ -54,7 +54,7 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
-    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    systemProperty("robolectric.dependency.repo.url", System.getenv("ROBOLECTRIC_REPO") ?: "https://repo.maven.apache.org/maven2")
     maxHeapSize = "1900m"
     // Compose UI tests replace process-wide dispatchers. Give each test class
     // its own JVM so those test dispatchers cannot leak into Room/DataStore tests.
