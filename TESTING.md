@@ -4,7 +4,7 @@ Validation uses Windows with JDK 21 and Android SDK 36, plus GitHub-hosted Linux
 
 ## Version 1.0.1 regression coverage
 
-The final local run passed 28 tests with zero failures, errors or skips, including the 22-book corpus test. Phone and watch debug builds and the instrumentation-test APK assembled successfully. Android lint reported zero errors and 19 warnings. The HTML preview passed all 14 Playwright checks without uncaught browser errors.
+The final local run passed 28 tests with zero failures, errors or skips, including the 22-book corpus test. Phone and watch debug builds and the instrumentation-test APK assembled successfully. Android lint reported zero errors and 20 warnings. The HTML preview passed all 14 Playwright checks without uncaught browser errors.
 
 The original cover-decoding ArithmeticException was reproduced with both valid and damaged images before fixing it. New tests cover bounded cover decoding, readable invalid-archive errors, opaque content-provider URIs without filename metadata, rapid book switching, individual per-book Read buttons, separate saved positions, checked-only folder imports, offline dialect selection, missing saved voices and unresponsive speech engines.
 
@@ -12,9 +12,13 @@ The private local corpus contained 1,620 EPUB files. A read-only archive-structu
 
 The Compose UI tests and other test classes run in separate JVMs to isolate process-wide test dispatchers. The local corpus test requires FOLIO_EPUB_CORPUS and is intentionally skipped on hosted runners where those private files are unavailable. Hosted emulator tests use generated EPUBs and a separately installed offline eSpeak engine.
 
-The local PC emulator reached ADB but repeatedly lost Android graphics and package services. Those unsuccessful install/playback attempts are not counted as validation. The separate hosted emulator workflow reports the native device checks.
+The local PC emulator reached ADB but repeatedly lost Android graphics and package services. Those unsuccessful install/playback attempts are not counted as validation.
 
 The fresh hosted [Android checks](https://github.com/Shefin-z/Folio-Voice/actions/runs/49811902385) passed the 1.0.1 build, JVM tests and lint. One local-only corpus test is skipped on that runner. A preceding hosted attempt was blocked by Maven Central HTTP 429 while downloading Robolectric's Android runtime; the workflow now uses Google's Maven Central mirror for that test dependency.
+
+The hosted [Android 10 emulator run](https://github.com/Shefin-z/Folio-Voice/actions/runs/49812828420) passed both instrumented tests. Generated EPUBs imported through a real content provider with large JPEG covers; UIAutomator selected book A, book B and book A again using their individual Read buttons. An ACTION_VIEW import opened in the reader, the separately installed eSpeak engine reported local voices, offline synthesis advanced the sentence position and pause stopped narration. Guest Wi-Fi and mobile data were disabled. The first engine attempt exposed missing eSpeak voice resources; explicitly running its voice-data installer fixed the test setup. These checks establish Android engine callbacks and playback progression, not audible voice quality or OPPO compatibility.
+
+The refreshed HTML preview also passed the [hosted browser suite](https://github.com/Shefin-z/Folio-Voice/actions/runs/49812828248).
 
 ## Original 1.0 results on December 16, 2026
 

@@ -84,8 +84,10 @@ def main():
     except urllib.error.HTTPError as error:
         if error.code != 404:
             raise
-        release = api('POST', f'/repos/{REPO}/releases', {'tag_name': TAG, 'target_commitish': 'main',
-                      'name': 'Folio Voice 1.0.1 · EPUB import and speech fixes', 'body': body, 'draft': '--draft' in sys.argv, 'prerelease': False})
+        release = next((r for r in api('GET', f'/repos/{REPO}/releases') if r['tag_name']==TAG),None)
+        if release is None:
+            release = api('POST', f'/repos/{REPO}/releases', {'tag_name': TAG, 'target_commitish': 'main',
+                          'name': 'Folio Voice 1.0.1 · EPUB import and speech fixes', 'body': body, 'draft': '--draft' in sys.argv, 'prerelease': False})
     existing_assets = {a['name']: a for a in release['assets']}
     for filename in ['folio-voice-phone-debug.apk', 'folio-voice-watch-debug.apk', 'folio-voice-html-preview.zip',
                      'folio-voice-source.zip', 'SHA256SUMS.txt']:
