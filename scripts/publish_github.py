@@ -10,6 +10,7 @@ import os
 import ssl
 from pathlib import Path
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -84,7 +85,7 @@ def main():
         if error.code != 404:
             raise
         release = api('POST', f'/repos/{REPO}/releases', {'tag_name': TAG, 'target_commitish': 'main',
-                      'name': 'Folio Voice 1.0.1 · EPUB import and speech fixes', 'body': body, 'draft': False, 'prerelease': False})
+                      'name': 'Folio Voice 1.0.1 · EPUB import and speech fixes', 'body': body, 'draft': '--draft' in sys.argv, 'prerelease': False})
     existing_assets = {a['name']: a for a in release['assets']}
     for filename in ['folio-voice-phone-debug.apk', 'folio-voice-watch-debug.apk', 'folio-voice-html-preview.zip',
                      'folio-voice-source.zip', 'SHA256SUMS.txt']:
