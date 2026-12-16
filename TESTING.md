@@ -10,6 +10,12 @@ Validation was performed on Windows with JDK 21 and Android SDK 36. Local checks
 - The phone APK's permissions were inspected with `aapt`; INTERNET is absent.
 - Android lint passed with zero errors and 19 warnings. Reports are included in the delivery folder.
 - The HTML preview passed 14 Playwright interaction checks in Chrome, including narrow layouts at 320 and 390 pixels. The browser suite reports no uncaught JavaScript errors.
+- A fresh GitHub-hosted Android build, unit tests and lint completed successfully in [Android checks](https://github.com/Shefin-z/Folio-Voice/actions/runs/49798959168).
+- The browser suite also passed on a GitHub-hosted Linux runner in [HTML preview checks](https://github.com/Shefin-z/Folio-Voice/actions/runs/49798542324).
+- The deployed Pages site was opened in a mobile-sized Chrome browser. Opening the story, moving a sentence and opening Contents worked without JavaScript errors.
+- Published APK asset SHA-256 digests match the local APKs. The direct phone download returned HTTP 200 and the expected 121,750,386-byte file length.
+
+Initial CI setup failures were corrected by pinning Ubuntu 24.04 and explicitly installing the Android command-line tools and platform-tools package. The successful runs above include these fixes. Earlier failed runs remain visible in repository history.
 
 The remaining lint warnings include 11 dependency-update suggestions, three trust-manager findings inside the PDF library's transitive Bouncy Castle dependency, exported-component declarations, Android backup configuration guidance and two optional Kotlin extension suggestions. Folio Voice makes no TLS requests and has no internet permission. These transitive-code findings still merit review before a production release. The startup provider's merged manifest is non-exported. The media service is exported for Android media integrations and filters MediaBrowser callers in `onGetRoot`.
 
