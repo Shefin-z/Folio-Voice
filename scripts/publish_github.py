@@ -4,6 +4,7 @@ Usage: python scripts/publish_github.py
 The owner has authorized publication to Shefin-z/Folio-Voice.
 """
 import http.client
+import hashlib
 import json
 import os
 import ssl
@@ -89,8 +90,13 @@ def main():
                      'folio-voice-source.zip', 'SHA256SUMS.txt']:
         file = ROOT/'dist'/filename
         if filename in existing_assets:
-            assert existing_assets[filename]['size'] == file.stat().st_size, 'Existing asset differs. Create a new release.'
-            continue
+            digest='sha256:'+hashlib.file_digest(file.open('rb'),'sha256').hexdigest()
+            if existing_assets[filename].get('digest') == digest:
+                continue
+            # Refresh documentation/source bundles during this preview publication.
+            # APKs already distributed are immutable here and require a new release.
+            assert file.suffix in {'.zip','.txt'}, 'Existing APK differs. Create a new release.'
+            api('DELETE', f'/repos/{REPO}/releases/assets/{existing_assets[filename]["id"]}')
         url = urllib.parse.urlsplit(release['upload_url'].split('{')[0])
         connection = http.client.HTTPSConnection(url.netloc, timeout=240, context=context)
         try:
