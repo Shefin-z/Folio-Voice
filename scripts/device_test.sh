@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p device-reports
+capture() {
+  timeout 15 adb logcat -d > device-reports/logcat.txt || true
+  timeout 15 adb exec-out run-as dev.folio.voice cat cache/device-reader.png > device-reports/device-reader.png || true
+}
+trap capture EXIT
+chmod +x gradlew
+curl --fail --location --retry 3 https://f-droid.org/repo/com.reecedunn.espeak_22.apk --output "$RUNNER_TEMP/espeak.apk"
+adb install -r "$RUNNER_TEMP/espeak.apk"
+adb shell monkey -p com.reecedunn.espeak -c android.intent.category.LAUNCHER 1
+sleep 10
+adb shell settings put secure tts_default_synth com.reecedunn.espeak
+adb shell svc wifi disable
+adb shell svc data disable
+./gradlew connectedDebugAndroidTest --stacktrace
