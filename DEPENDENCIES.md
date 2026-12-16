@@ -22,6 +22,7 @@ Versions are pinned in the Gradle build files. No cloud speech client is include
 | desugar_jdk_libs_nio | 2.1.5 | GPLv2 with Classpath Exception and notices | Android Java compatibility |
 | JUnit | 4.13.2 | EPL 1.0 | Tests only |
 | Robolectric | 4.15.1 | MIT | Android simulation tests only |
+| Playwright | 1.58.2 | Apache 2.0 | HTML preview tests only |
 
 The Android port of PDFBox explicitly supports Android and publishes its Apache license. jsoup supports Android with Java desugaring, enabled here. License names for the integrated versions were also inspected in their downloaded Maven POMs. Google libraries are governed by their own terms. Their inclusion does not make the whole dependency graph open source.
 
