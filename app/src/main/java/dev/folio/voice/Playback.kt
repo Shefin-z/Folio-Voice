@@ -1,0 +1,222 @@
+package dev.folio.voice
+
+import android.app.*
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothProfile
+import android.content.*
+import android.media.*
+import android.media.browse.MediaBrowser.MediaItem
+import android.media.session.*
+import android.os.*
+import android.service.media.MediaBrowserService
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import com.google.android.gms.wearable.*
+
+class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
+    private val app get()=application as Folio
+    private val player get()=app.player
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+    private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
+    private val session by lazy { MediaSession(this,"Folio") }
+    private val launch by lazy { PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java).putExtra("reader",true),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }
+    private val wake by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"folio:narration") }
+    private var resume=false
+    private var transient=false
+    private var foreground=false
+    private var hasNotice=false
+    private var dismissal:Job?=null
+    private var awake:Job?=null
+    private val focus by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(speechAudio).setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener { change ->
+                when(change){
+                    AudioManager.AUDIOFOCUS_GAIN -> if(resume){ resume=false; player.play() }
+                    AudioManager.AUDIOFOCUS_LOSS -> player.pause()
+                    else -> if(player.state.value.playing){
+                        transient=true; player.pause(); transient=false; resume=true
+                    }
+                }
+            }.build()
+    }
+    private val noisy=object:BroadcastReceiver(){
+        override fun onReceive(context:Context,intent:Intent){ player.pause() }
+    }
+    override fun onCreate() {
+        super.onCreate()
+        player.service=this
+        notifications.createNotificationChannel(NotificationChannel("speech","Narration",NotificationManager.IMPORTANCE_LOW))
+        session.setSessionActivity(launch)
+        session.setCallback(object:MediaSession.Callback(){
+            override fun onPlay()=player.play()
+            override fun onPause()=player.pause()
+            override fun onSkipToNext()=player.step(1)
+            override fun onSkipToPrevious()=player.step(-1)
+            override fun onFastForward()=player.skip(1)
+            override fun onRewind()=player.skip(-1)
+            override fun onStop()=player.stop()
+            override fun onPlayFromSearch(query:String?,extras:Bundle?){
+                scope.launch {
+                    val term=query.orEmpty().trim()
+                    val book=app.dao.books().first().firstOrNull {
+                        app.directory(it.id).isDirectory && (term.isBlank() || it.title.contains(term,true) || it.author.contains(term,true))
+                    }
+                    if(book!=null) player.open(book.id,true)
+                    else player.fail("No book matches the search.")
+                }
+            }
+            override fun onPlayFromMediaId(mediaId:String?,extras:Bundle?){
+                if(mediaId?.matches(Regex("[a-f0-9]{64}"))==true) player.open(mediaId,true)
+            }
+        })
+        sessionToken=session.sessionToken
+        if(Build.VERSION.SDK_INT>=33) registerReceiver(noisy,IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),Context.RECEIVER_NOT_EXPORTED)
+        else registerReceiver(noisy,IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        Wearable.getMessageClient(this).addListener(this)
+        scope.launch {
+            player.state.collect { r ->
+                if(r.book!=null) {
+                    update(r)
+                    if(hasNotice) notifications.notify(7,notice(r))
+                    publish(r)
+                }
+            }
+        }
+    }
+    override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+        when(intent?.action){
+            "android.media.action.MEDIA_PLAY_FROM_SEARCH" -> session.controller.transportControls.playFromSearch(intent.getStringExtra("query"),intent.extras)
+            "start" -> {
+                val r=player.state.value
+                startForeground(7,notice(r),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                foreground=true; hasNotice=true
+                dismissal?.cancel()
+                session.isActive=true
+                if(!r.playing) paused()
+                else if(audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    awake?.cancel()
+                    awake=scope.launch {
+                        while(isActive){
+                            if(wake.isHeld) wake.release()
+                            wake.acquire(3600000L)
+                            delay(3300000L)
+                        }
+                    }
+                    player.begin()
+                } else { player.pause(); player.fail("Audio focus unavailable") }
+            }
+            "toggle" -> player.toggle()
+            "prev" -> player.step(-1)
+            "next" -> player.step(1)
+            "stop" -> player.stop()
+        }
+        return START_NOT_STICKY
+    }
+    private fun update(r:Reading) {
+        val b=r.book ?: return
+        val speed=player.p.num("speed.${player.lang}",100)
+        val time=(r.lines.sumOf { it.length }.toLong()*6250/speed.coerceAtLeast(1)/r.lines.size.coerceAtLeast(1)).coerceAtLeast(500)
+        session.setMetadata(MediaMetadata.Builder()
+            .putString(MediaMetadata.METADATA_KEY_TITLE,b.title)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST,b.author)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM,r.chapter?.title)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION,b.count*time).build())
+        session.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or
+            PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackState.ACTION_REWIND or PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_STOP or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)
+            .setState(if(r.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,r.pos*time,if(r.playing) 1f else 0f).build())
+    }
+    private fun notice(r:Reading):Notification {
+        fun action(icon:Int,name:String,cmd:String)=Notification.Action.Builder(
+            android.graphics.drawable.Icon.createWithResource(this,icon),name,PendingIntent.getService(this,0,
+                Intent(this,Playback::class.java).setAction(cmd),PendingIntent.FLAG_IMMUTABLE)).build()
+        return Notification.Builder(this,"speech").setSmallIcon(R.drawable.audio).setContentIntent(launch)
+            .setContentTitle(r.book?.title ?: "Folio Voice").setContentText(r.chapter?.title).setSubText(r.book?.author)
+            .setOnlyAlertOnce(true).setOngoing(r.playing).setCategory(Notification.CATEGORY_TRANSPORT)
+            .addAction(action(android.R.drawable.ic_media_previous,"Previous","prev"))
+            .addAction(if(r.playing) action(android.R.drawable.ic_media_pause,"Pause","toggle") else action(android.R.drawable.ic_media_play,"Play","toggle"))
+            .addAction(action(android.R.drawable.ic_media_next,"Next","next"))
+            .addAction(action(android.R.drawable.ic_menu_close_clear_cancel,"Stop","stop"))
+            .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0,1,2)).build()
+    }
+    fun paused(){
+        awake?.cancel()
+        if(wake.isHeld) wake.release()
+        if(!transient){resume=false; audio.abandonAudioFocusRequest(focus)}
+        if(foreground){ stopForeground(STOP_FOREGROUND_DETACH); foreground=false }
+        if(hasNotice){
+            dismissal?.cancel()
+            dismissal=scope.launch { delay(600000); finishPlayback() }
+        }
+    }
+    fun finishPlayback(){
+        dismissal?.cancel()
+        hasNotice=false
+        notifications.cancel(7)
+        session.isActive=false
+        stopSelf()
+    }
+    override fun onGetRoot(pkg:String,uid:Int,hints:Bundle?):BrowserRoot? {
+        if(uid!=applicationInfo.uid && pkg !in setOf("com.google.android.projection.gearhead","com.google.android.apps.automotive.templates.host","com.android.car.media")) return null
+        return BrowserRoot("library",null)
+    }
+    override fun onLoadChildren(parentId:String,result:Result<MutableList<MediaItem>>){
+        result.detach()
+        scope.launch {
+            result.sendResult(app.dao.books().first().filter { app.directory(it.id).isDirectory }.map { b ->
+                MediaItem(MediaDescription.Builder().setMediaId(b.id).setTitle(b.title).setSubtitle(b.author).build(),MediaItem.FLAG_PLAYABLE)
+            }.toMutableList())
+        }
+    }
+    private fun publish(r:Reading){
+        val bytes=listOf(r.playing.toString(),(r.progress*100).toInt().toString(),r.book?.title.orEmpty()).joinToString("\n").toByteArray()
+        Wearable.getNodeClient(this).connectedNodes.addOnSuccessListener { nodes ->
+            nodes.filter { it.isNearby }.forEach { Wearable.getMessageClient(this).sendMessage(it.id,"/state",bytes) }
+        }
+    }
+    override fun onMessageReceived(event:MessageEvent){
+        Wearable.getNodeClient(this).connectedNodes.addOnSuccessListener { nodes ->
+            if(nodes.any { it.id==event.sourceNodeId && it.isNearby }) when(event.path){
+                "/toggle" -> player.toggle()
+                "/next" -> player.step(1)
+                "/prev" -> player.step(-1)
+                "/query" -> publish(player.state.value)
+            }
+        }
+    }
+    override fun onDestroy(){
+        if(player.service===this){
+            player.service=null
+            if(player.state.value.playing) player.pause()
+        }
+        scope.cancel()
+        if(wake.isHeld) wake.release()
+        audio.abandonAudioFocusRequest(focus)
+        unregisterReceiver(noisy)
+        Wearable.getMessageClient(this).removeListener(this)
+        session.release()
+        super.onDestroy()
+    }
+}
+class Headphones:BroadcastReceiver(){
+    override fun onReceive(context:Context,intent:Intent) {
+        if(intent.action!=BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED) return
+        val app=context.applicationContext as Folio
+        val token=goAsync()
+        app.scope.launch {
+            try {
+                val p=app.settings.data.first().asMap().mapKeys { it.key.name }.mapValues { it.value.toString() }
+                when(intent.getIntExtra(BluetoothProfile.EXTRA_STATE,-1)){
+                    BluetoothProfile.STATE_CONNECTED -> if(p.on("autoPlay")){
+                        val player=app.player
+                        if(player.state.value.book!=null) player.play()
+                        else app.dao.books().first().firstOrNull { it.opened>0 }?.let { player.open(it.id,true) }
+                    }
+                    BluetoothProfile.STATE_DISCONNECTED -> if(p.on("autoStop",true)) app.player.stop()
+                }
+            } finally {token.finish()}
+        }
+    }
+}

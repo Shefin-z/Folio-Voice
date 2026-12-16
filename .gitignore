@@ -1,0 +1,14 @@
+.tools/
+.gradle/
+.kotlin/
+**/build/
+.idea/
+local.properties
+*.iml
+*.jks
+*.keystore
+*.log
+dist/
+node_modules/
+playwright-report/
+test-results/

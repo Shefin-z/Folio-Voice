@@ -1,0 +1,179 @@
+package dev.folio.voice
+
+import android.graphics.*
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import androidx.documentfile.provider.DocumentFile
+import androidx.room.withTransaction
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.tasks.await
+import java.io.*
+import java.security.MessageDigest
+
+fun pageBitmap(file:File,page:Int,edge:Int=2100):Bitmap {
+    val fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
+    return fd.use {
+        PdfRenderer(it).use { renderer ->
+            renderer.openPage(page).use { p ->
+                val scale=edge.toFloat()/maxOf(p.width,p.height)
+                val bitmap=Bitmap.createBitmap((p.width*scale).toInt().coerceAtLeast(1),(p.height*scale).toInt().coerceAtLeast(1),Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(Color.WHITE)
+                p.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bitmap
+            }
+        }
+    }
+}
+fun sampled(file:File,edge:Int):Bitmap? {
+    val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+    BitmapFactory.decodeFile(file.path,opts)
+    while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize>edge) opts.inSampleSize*=2
+    opts.inJustDecodeBounds=false
+    return BitmapFactory.decodeFile(file.path,opts)
+}
+private suspend fun recognize(bitmap:Bitmap):String {
+    val engine=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    return try { engine.process(InputImage.fromBitmap(bitmap,0)).await().text }
+    finally { engine.close(); bitmap.recycle() }
+}
+private fun Bitmap.jpeg():ByteArray=ByteArrayOutputStream().use {
+    compress(Bitmap.CompressFormat.JPEG,86,it); recycle(); it.toByteArray()
+}
+class Importer(val app:Folio){
+    val status=MutableStateFlow("")
+    val lock=Mutex()
+    private val cr=app.contentResolver
+    private suspend fun pdf(file:File):Manuscript {
+        PDFBoxResourceLoader.init(app)
+        return PDDocument.load(file,MemoryUsageSetting.setupMixed(16L*1024*1024).setTempDir(app.cacheDir)).use { doc ->
+            require(!doc.isEncrypted && doc.currentAccessPermission.canExtractContent()) { "Protected PDF" }
+            val info=doc.documentInformation
+            val m=Manuscript(info.title.orEmpty(),info.author.orEmpty(),doc.documentCatalog.language.orEmpty())
+            val stripper=PDFTextStripper()
+            val labels=mutableMapOf<Int,String>()
+            runCatching {
+                val root=doc.documentCatalog.documentOutline
+                var node=root?.firstChild
+                var n=0
+                while(node!=null && n++<10000){
+                    val item=node ?: break
+                    item.findDestinationPage(doc)?.let { labels[doc.pages.indexOf(it)]=item.title.orEmpty() }
+                    node=item.nextSibling
+                }
+            }
+            var total=0
+            for(i in 0 until doc.numberOfPages){
+                status.value="Reading page ${i+1} of ${doc.numberOfPages}"
+                stripper.startPage=i+1
+                stripper.endPage=i+1
+                val text=stripper.getText(doc).trim().ifBlank {
+                    status.value="Recognizing page ${i+1} on device"
+                    recognize(pageBitmap(file,i))
+                }
+                total+=text.length
+                require(total<24*1024*1024) { "PDF text exceeds 24 MiB" }
+                m.parts.add(Part(labels[i] ?: "Page ${i+1}",text,i))
+            }
+            if(doc.numberOfPages>0) m.cover=pageBitmap(file,0,420).jpeg()
+            m
+        }
+    }
+    suspend fun scan(tree:Uri):List<Uri> = withContext(Dispatchers.IO) {
+        status.value="Looking for books…"
+        try {
+            val found=mutableListOf<Uri>()
+            val seen=mutableSetOf<Uri>()
+            val queue=ArrayDeque<DocumentFile>()
+            queue.add(requireNotNull(DocumentFile.fromTreeUri(app,tree)))
+            while(queue.isNotEmpty()){
+                val folder=queue.removeFirst()
+                if(!seen.add(folder.uri)) continue
+                folder.listFiles().forEach { child ->
+                    if(child.isDirectory) queue.add(child)
+                    else if(child.name?.substringAfterLast('.')?.lowercase() in types) found.add(child.uri)
+                }
+            }
+            found
+        } finally {status.value=""}
+    }
+    suspend fun add(uri:Uri?=null,shared:String?=null,name:String?=null):String=withContext(Dispatchers.IO){
+        lock.withLock {
+            val file=File.createTempFile("incoming-",".tmp",app.cacheDir)
+            try {
+                require(uri==null || uri.scheme=="content") { "Choose a file using the Android picker." }
+                val title=name ?: uri?.let { u ->
+                    cr.query(u,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null }
+                } ?: "Shared text.txt"
+                val ext=title.substringAfterLast('.',"").lowercase().ifEmpty { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(uri?.let { cr.getType(it) }) ?: "txt" }
+                require(ext in types) { "Unsupported file type: $ext" }
+                status.value="Importing $title"
+                val digest=MessageDigest.getInstance("SHA-256")
+                (if(shared!=null) shared.byteInputStream() else requireNotNull(cr.openInputStream(requireNotNull(uri)))).use { input ->
+                    file.outputStream().buffered().use { out ->
+                        val buffer=ByteArray(65536)
+                        var size=0L
+                        while(true){
+                            val n=input.read(buffer)
+                            if(n<0) break
+                            size+=n
+                            require(size<=512L*1024*1024) { "File exceeds 512 MiB" }
+                            digest.update(buffer,0,n)
+                            out.write(buffer,0,n)
+                        }
+                    }
+                }
+                val id=digest.digest().joinToString(""){ "%02x".format(it) }
+                val dir=app.directory(id)
+                val old=app.dao.book(id)
+                if(old!=null && dir.resolve("0.txt").exists()) return@withLock id
+                val book=when(ext){
+                    "pdf" -> pdf(file)
+                    "jpg","jpeg","png","bmp","webp" -> Manuscript(cover=sampled(file,480)?.jpeg()).apply {
+                        parts.add(Part("Image",recognize(requireNotNull(sampled(file,2600)))))
+                    }
+                    else -> parse(file,ext)
+                }
+                val stage=File(app.cacheDir,"incoming-$id")
+                stage.deleteRecursively()
+                stage.mkdirs()
+                val chapters=mutableListOf<Chapter>()
+                var count=0
+                val excluded=if(old==null) emptySet() else app.dao.chaptersAll().filter { it.book==id && it.excluded }.map {it.start}.toSet()
+                val label=book.title.ifBlank { title.substringBeforeLast('.') }.take(512)
+                for(part in book.parts) {
+                    val lines=sentences(part.text,book.lang)
+                    if(lines.isEmpty() && ext!="pdf") continue
+                    val output=lines.ifEmpty { listOf(" ") }
+                    stage.resolve("$count.txt").bufferedWriter().use { w -> output.forEach { w.appendLine(it) } }
+                    chapters.add(Chapter(id,count,part.title.ifBlank { label },output.size,part.page,count in excluded))
+                    count+=output.size
+                }
+                require(count>0) { "No readable text found. OCR supports Latin script." }
+                book.cover?.let { stage.resolve("cover").writeBytes(it) }
+                if(ext=="pdf") file.copyTo(stage.resolve("page.pdf"))
+                dir.parentFile?.mkdirs()
+                if(dir.exists()) dir.deleteRecursively()
+                check(stage.renameTo(dir)) { "Unable to save the book" }
+                app.db.withTransaction {
+                    app.dao.clearChapters(id)
+                    app.dao.save(chapters)
+                    app.dao.save(Book(id,label,book.author.take(512),book.lang.replace('_','-'),ext,System.currentTimeMillis(),count,
+                        old?.opened ?: 0,old?.pos?.coerceIn(0,count-1) ?: 0,old?.finished ?: false))
+                }
+                id
+            } finally {file.delete(); status.value=""}
+        }
+    }
+}

@@ -1,0 +1,216 @@
+package dev.folio.voice
+
+import android.content.Intent
+import android.os.SystemClock
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+
+data class Reading(val book:Book?=null,val chapters:List<Chapter> = emptyList(),val lines:List<String> = emptyList(),
+                   val pos:Int=0,val playing:Boolean=false,val waiting:Boolean=false,val done:Boolean=false,
+                   val error:String?=null,val turn:Int=0){
+    val chapter get()=chapters.at(pos)
+    val index get()=pos-(chapter?.start ?: 0)
+    val progress get()=if(done) 1f else pos.toFloat()/(book?.count ?: 1)
+    fun seconds(speed:Int,all:Boolean):Int {
+        val left=chapters.filter { !it.excluded && (all || it==chapter) }
+            .sumOf { (it.start+it.size-maxOf(it.start,pos)).coerceAtLeast(0) }
+        val chars=lines.sumOf { it.length }.toFloat()/lines.size.coerceAtLeast(1)
+        return if(done) 0 else (left*chars*100/16/speed.coerceAtLeast(1)).toInt()
+    }
+}
+class Narrator(val app:Folio) {
+    val speech=Speech(app)
+    val state=MutableStateFlow(Reading())
+    private var r:Reading
+        get()=state.value
+        set(value){state.value=value}
+    val timer=MutableStateFlow(0L)
+    val rules=app.dao.rules().stateIn(app.scope,SharingStarted.Eagerly,emptyList())
+    private var job:Job?=null
+    private var opening:Job?=null
+    private var countdown:Job?=null
+    var service:Playback?=null
+    private var gate:CompletableDeferred<Unit>?=null
+    val p get()=app.options.value
+    val lang get()=languageFor(r.book?.lang.orEmpty(),p,speech.catalog.value.languages)
+    init {
+        app.scope.launch {
+            val initial=app.settings.data.first()
+            speech.init(initial[androidx.datastore.preferences.core.stringPreferencesKey("engine")].orEmpty())
+            val recent=app.dao.books().first().firstOrNull { it.opened>0 }
+            if(recent!=null && r.book==null && opening==null && app.directory(recent.id).exists()) open(recent.id)
+        }
+    }
+    fun changeEngine(pkg:String){
+        val resume=r.playing
+        pause()
+        app.set("engine",pkg)
+        speech.init(pkg)
+        if(resume) play()
+    }
+    fun refresh(){
+        if(r.playing) seek(r.pos)
+    }
+    fun open(id:String,play:Boolean=false,at:Int?=null) {
+        opening?.cancel()
+        stop()
+        opening=app.scope.launch {
+            try {
+                val book=app.dao.book(id) ?: error("Document is missing")
+                val chapters=app.dao.chapters(id).first()
+                val pos=(at ?: book.pos).coerceIn(0,book.count-1)
+                val c=chapters.at(pos) ?: error("Import the original document again")
+                val lines=withContext(Dispatchers.IO){ app.directory(id).linesAt(c) }
+                r=Reading(book,chapters,lines,pos,done=at==null && book.finished)
+                val now=System.currentTimeMillis()
+                app.dao.opened(id,now)
+                app.dao.visit(Visit(book=id,at=now,pos=pos))
+                if(play) this@Narrator.play()
+            } catch(e:Exception){ if(e !is CancellationException) fail("Reimport this document to read it. ${e.message}") }
+        }
+    }
+    fun close(){
+        opening?.cancel(); opening=null; stop(); r=Reading()
+    }
+    fun fail(message:String?){r=r.copy(error=message)}
+    private fun cancel(){
+        job?.cancel(); job=null; gate=null; speech.stop()
+    }
+    private fun launchTask(block:suspend ()->Unit){
+        job=app.scope.launch {
+            try { block() }
+            catch(e:Exception){ if(e !is CancellationException){ pause(); fail(e.message ?: "Playback failed") } }
+        }
+    }
+    fun pause(){
+        cancel()
+        r=r.copy(playing=false,waiting=false)
+        service?.paused()
+    }
+    fun stop(){
+        pause(); service?.finishPlayback()
+    }
+    fun toggle(){ if(r.playing) pause() else play() }
+    fun play(){
+        if(r.book==null || r.playing) return
+        cancel()
+        r=r.copy(playing=true,error=null)
+        try {
+            app.startForegroundService(Intent(app,Playback::class.java).setAction("start"))
+        } catch(e:Exception){ pause(); fail("Open the reader to start playback. ${e.message}") }
+    }
+    fun begin(){
+        if(!r.playing || job?.isActive==true) return
+        launchTask {
+            val saved=app.settings.data.first().asMap().mapKeys { it.key.name }.mapValues { it.value.toString() }
+            app.options.first { it==saved }
+            speech.configure(r.book!!.lang,p)
+            var pos=if(r.done) 0 else r.pos
+            while(currentCoroutineContext().isActive){
+                val target=r.chapters.playable(pos)
+                if(target==null){
+                    val any=r.chapters.any { !it.excluded }
+                    if(any) save(true)
+                    pause()
+                    if(!any) fail("Include a chapter in Contents first.")
+                    break
+                }
+                move(target)
+                val source=r.lines[r.index]
+                val spoken=withContext(Dispatchers.Default){ pronounce(source,rules.value) }
+                if(spoken.isNotBlank()){
+                    val learn=p.on("learn")
+                    val count=if(learn) p.num("reps",2).coerceIn(1,12) else 1
+                    repeat(count){ n ->
+                        r=r.copy(turn=n+1)
+                        speech.speak(spoken,p.num("comma.$lang",0))
+                        if(n<count-1) delay(p.num("repeatGap",1)*1000L)
+                    }
+                    if(learn && p.num("wait",0)>0){
+                        val signal=CompletableDeferred<Unit>()
+                        gate=signal
+                        r=r.copy(waiting=true)
+                        withTimeoutOrNull(p.num("wait",0)*1000L){signal.await()}
+                        gate=null
+                        r=r.copy(waiting=false)
+                    }
+                    delay(p.num("end.$lang",150).toLong())
+                }
+                pos=target+1
+            }
+        }
+    }
+    fun proceed(){ gate?.complete(Unit) }
+    private suspend fun save(done:Boolean=false) {
+        val book=r.book ?: return
+        val pos=r.pos
+        r=r.copy(done=done)
+        withContext(NonCancellable){ app.dao.position(book.id,pos,done) }
+    }
+    private suspend fun move(pos:Int) {
+        val c=r.chapters.at(pos) ?: return
+        val dir=app.directory(r.book!!.id)
+        val lines=if(c==r.chapter) r.lines else withContext(Dispatchers.IO){dir.linesAt(c)}
+        currentCoroutineContext().ensureActive()
+        r=r.copy(pos=pos,lines=lines,done=false,turn=1,error=null)
+        save()
+        currentCoroutineContext().ensureActive()
+    }
+    fun seek(pos:Int,start:Boolean=r.playing){
+        val b=r.book ?: return
+        cancel()
+        r=r.copy(waiting=false,playing=false)
+        launchTask {
+            move(pos.coerceIn(0,b.count-1))
+            currentCoroutineContext().ensureActive()
+            if(start) { job=null; play() } else service?.paused()
+        }
+    }
+    fun step(delta:Int) {
+        val dest=r.chapters.playable(r.pos+delta,delta) ?: return
+        seek(dest)
+    }
+    fun skip(dir:Int){
+        val mean=r.lines.sumOf { it.length }/r.lines.size.coerceAtLeast(1)
+        val delta=(480*p.num("speed.$lang",100)/100/mean.coerceAtLeast(1)).coerceAtLeast(1)
+        val end=(r.book?.count ?: 1)-1
+        val pos=(r.pos+dir*delta).coerceIn(0,end)
+        seek(r.chapters.playable(pos,dir) ?: r.chapters.playable(pos,-dir) ?: r.pos)
+    }
+    fun chapter(dir:Int){
+        val dest=if(dir>0) r.chapters.firstOrNull { it.start>r.pos && !it.excluded }
+        else r.chapters.lastOrNull { it.start<(r.chapter?.start ?: 0) && !it.excluded }
+        dest?.let { seek(it.start) }
+    }
+    fun include(c:Chapter,enabled:Boolean){
+        val changed=c.copy(excluded=!enabled)
+        r=r.copy(chapters=r.chapters.map { if(it==c) changed else it })
+        app.scope.launch { app.dao.save(listOf(changed)) }
+        if(r.playing && r.chapter==changed && !enabled) refresh()
+    }
+    fun preview(input:String,custom:List<Rule> = rules.value) {
+        pause()
+        fail(null)
+        launchTask {
+            val saved=app.settings.data.first().asMap().mapKeys { it.key.name }.mapValues { it.value.toString() }
+            app.options.first { it==saved }
+            speech.configure(r.book?.lang.orEmpty(),p)
+            val text=withContext(Dispatchers.Default){ pronounce(input,custom) }
+            if(text.isBlank()) fail("This rule silences the example.") else speech.speak(text,p.num("comma.$lang",0))
+        }
+    }
+    fun sleep(minutes:Int){
+        countdown?.cancel()
+        timer.value=minutes*60L
+        if(minutes<=0) return
+        app.set("duration",minutes)
+        val end=SystemClock.elapsedRealtime()+minutes*60000L
+        countdown=app.scope.launch {
+            while(timer.value>0){
+                delay(500)
+                timer.value=((end-SystemClock.elapsedRealtime()+999)/1000).coerceAtLeast(0)
+            }
+            stop()
+        }
+    }
+}
