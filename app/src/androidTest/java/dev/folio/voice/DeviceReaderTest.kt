@@ -20,34 +20,6 @@ import java.io.*
 import java.util.UUID
 import java.util.zip.*
 
-/** Only exports generated test books. This provider is absent from the release APK. */
-class EpubFixtureProvider:ContentProvider(){
-    override fun onCreate()=true
-    override fun getType(uri:Uri)="application/epub+zip"
-    override fun query(uri:Uri,p:Array<out String>?,s:String?,a:Array<out String>?,sort:String?):Cursor =
-        MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply {addRow(arrayOf("fixture.epub"))}
-    override fun insert(uri:Uri,v:ContentValues?):Uri?=null
-    override fun delete(uri:Uri,s:String?,a:Array<out String>?)=0
-    override fun update(uri:Uri,v:ContentValues?,s:String?,a:Array<out String>?)=0
-    override fun openFile(uri:Uri,mode:String):ParcelFileDescriptor {
-        val key=uri.lastPathSegment.orEmpty().replace(Regex("[^A-Za-z0-9-]"),"")
-        val title="Fixture $key"
-        val file=File(context!!.cacheDir,"$key.epub")
-        ZipOutputStream(file.outputStream()).use {z ->
-            fun bytesEntry(name:String,data:ByteArray){z.putNextEntry(ZipEntry(name));z.write(data);z.closeEntry()}
-            fun textEntry(name:String,text:String)=bytesEntry(name,text.toByteArray())
-            textEntry("mimetype","application/epub+zip")
-            textEntry("META-INF/container.xml","""<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
-            textEntry("book.opf","""<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>$title</dc:title><dc:creator>Folio test</dc:creator><dc:language>en-US</dc:language></metadata><manifest><item id="cover" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="one"/></spine></package>""")
-            textEntry("one.xhtml","<html><body><h1>Generated chapter</h1><p>This is the first test sentence. This is another sentence. The last sentence ends the test.</p></body></html>")
-            val cover=Bitmap.createBitmap(1600,2400,Bitmap.Config.ARGB_8888)
-            val data=ByteArrayOutputStream();cover.compress(Bitmap.CompressFormat.JPEG,80,data);cover.recycle()
-            bytesEntry("cover.jpg",data.toByteArray())
-        }
-        return ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
-    }
-}
-
 @RunWith(AndroidJUnit4::class)
 class DeviceReaderTest {
     private val instrument=InstrumentationRegistry.getInstrumentation()
