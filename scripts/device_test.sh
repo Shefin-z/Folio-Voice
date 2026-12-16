@@ -9,6 +9,8 @@ trap capture EXIT
 chmod +x gradlew
 curl --fail --location --retry 3 https://f-droid.org/repo/com.reecedunn.espeak_22.apk --output "$RUNNER_TEMP/espeak.apk"
 adb install -r "$RUNNER_TEMP/espeak.apk"
+adb shell am start -W -n com.reecedunn.espeak/.DownloadVoiceData
+sleep 10
 adb shell monkey -p com.reecedunn.espeak -c android.intent.category.LAUNCHER 1
 sleep 10
 adb shell settings put secure tts_default_synth com.reecedunn.espeak
