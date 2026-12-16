@@ -14,6 +14,9 @@ import android.os.Looper
 import kotlinx.coroutines.*
 import org.robolectric.Shadows
 import android.net.Uri
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34],application=Folio::class)
@@ -64,5 +67,19 @@ class ImportRegressionTest {
         assertEquals(Page.Library,a.screen)
         assertFalse(a.importing)
         controller.pause().stop().destroy()
+    }
+    @Test fun opaqueProviderUriWithoutNameOrMimeStillImportsEpub(){
+        val app=RuntimeEnvironment.getApplication() as Folio
+        val bytes=ByteArrayOutputStream()
+        ZipOutputStream(bytes).use {z ->
+            listOf("META-INF/container.xml" to "<container><rootfile full-path=\"book.opf\"/></container>",
+                "book.opf" to "<package><metadata><dc:title>Opaque provider book</dc:title></metadata><manifest><item id=\"one\" href=\"one.html\"/></manifest><spine><itemref idref=\"one\"/></spine></package>",
+                "one.html" to "<p>A readable sentence.</p>").forEach {(name,text) -> z.putNextEntry(ZipEntry(name));z.write(text.toByteArray());z.closeEntry()}
+        }
+        val uri=Uri.parse("content://folio-test/1387")
+        Shadows.shadowOf(app.contentResolver).registerInputStream(uri,bytes.toByteArray().inputStream())
+        val b=runBlocking(Dispatchers.IO){app.dao.book(app.importer.add(uri))!!}
+        assertEquals("epub",b.format)
+        assertEquals("Opaque provider book",b.title)
     }
 }

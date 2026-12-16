@@ -53,6 +53,26 @@ private suspend fun recognize(bitmap:Bitmap):String {
 private fun Bitmap.jpeg():ByteArray=ByteArrayOutputStream().use {
     compress(Bitmap.CompressFormat.JPEG,86,it); recycle(); it.toByteArray()
 }
+private fun sniffFormat(file:File):String {
+    val header=file.inputStream().use {input -> val bytes=ByteArray(128);bytes.copyOf(input.read(bytes).coerceAtLeast(0))}
+    if(header.take(2)==listOf(80.toByte(),75.toByte())){
+        return runCatching {java.util.zip.ZipFile(file).use {z -> when {
+            z.getEntry("META-INF/container.xml")!=null -> "epub"
+            z.getEntry("word/document.xml")!=null -> "docx"
+            z.entries().asSequence().any {it.name.endsWith(".fb2",true)} -> "fb2zip"
+            else -> ""
+        }}}.getOrDefault("")
+    }
+    val text=header.toString(Charsets.ISO_8859_1)
+    return when {
+        text.startsWith("%PDF-") -> "pdf"
+        text.startsWith("{\\rtf") -> "rtf"
+        text.contains("<html",true) || text.contains("<!doctype html",true) -> "html"
+        text.contains("<FictionBook",true) -> "fb2"
+        text.contains("BOOKMOBI") -> "mobi"
+        else -> ""
+    }
+}
 class Importer(val app:Folio){
     val status=MutableStateFlow("")
     val lock=Mutex()
@@ -117,9 +137,18 @@ class Importer(val app:Folio){
                 require(uri==null || uri.scheme=="content") { "Choose a file using the Android picker." }
                 val title=name ?: uri?.let { u ->
                     runCatching {cr.query(u,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null }}.getOrNull()
-                } ?: uri?.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.takeIf { it.substringAfterLast('.').lowercase() in types } ?: "Shared text.txt"
-                val ext=title.substringAfterLast('.',"").lowercase().ifEmpty { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(uri?.let { cr.getType(it) }) ?: "txt" }
-                require(ext in types) { "Unsupported file type: $ext" }
+                } ?: uri?.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.takeIf { it.substringAfterLast('.').lowercase() in types }
+                    ?: if(shared!=null) "Shared text.txt" else "Document"
+                val mime=uri?.let {runCatching {cr.getType(it)?.substringBefore(';')?.lowercase()}.getOrNull()}
+                val named=title.substringAfterLast('.',"").lowercase()
+                var ext=if(named in types) named else when(mime){
+                    "application/epub+zip" -> "epub"
+                    "application/pdf" -> "pdf"
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+                    "text/html" -> "html"
+                    "text/plain" -> "txt"
+                    else -> android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime).orEmpty()
+                }
                 status.value="Importing $title"
                 val digest=MessageDigest.getInstance("SHA-256")
                 (if(shared!=null) shared.byteInputStream() else requireNotNull(cr.openInputStream(requireNotNull(uri)))).use { input ->
@@ -136,6 +165,8 @@ class Importer(val app:Folio){
                         }
                     }
                 }
+                if(ext !in types) ext=sniffFormat(file)
+                require(ext in types){"Unsupported document format. Choose an EPUB, PDF or other supported book file."}
                 val id=digest.digest().joinToString(""){ "%02x".format(it) }
                 val dir=app.directory(id)
                 val old=app.dao.book(id)
