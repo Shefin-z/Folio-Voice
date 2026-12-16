@@ -44,6 +44,10 @@ import androidx.core.content.ContextCompat
     val p=options
     val book=r.book
     val c=r.chapter
+    if(r.loading){
+        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){CircularProgressIndicator();Text("Opening book…",Modifier.padding(16.dp))}}
+        return
+    }
     if(book==null || c==null){
         Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){TextButton({nav(Page.Library)}){Text("Open library")}}
         return
@@ -68,7 +72,7 @@ import androidx.core.content.ContextCompat
         previous=c.start
     }
     Column(Modifier.fillMaxSize()){
-        Row(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.fillMaxWidth().background(colors.primaryContainer).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
             Action(Icons.AutoMirrored.Filled.ArrowBack,"Library"){nav(Page.Library)}
             Text(book.title,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold)
             Action(icons.BookmarkAdd,"Add bookmark"){mark=r.pos}
@@ -84,6 +88,7 @@ import androidx.core.content.ContextCompat
                 }
             }
         }
+        ReadingTabs()
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
             Action(icons.FirstPage,"Previous chapter",r.chapters.any { !it.excluded && it.start<c.start }){n.chapter(-1)}
             Text(c.title,Modifier.weight(1f).clickable { nav(Page.Contents) }.padding(vertical=10.dp),color=colors.primary,maxLines=1,textAlign=TextAlign.Center,overflow=TextOverflow.Ellipsis)
@@ -151,7 +156,7 @@ import androidx.core.content.ContextCompat
                             asked=true; notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                         }
                         n.toggle()
-                    },shape=CircleShape,containerColor=colors.primary,modifier=Modifier.size(64.dp)){
+                    },shape=CircleShape,containerColor=Color(0xffc62828),contentColor=Color.White,modifier=Modifier.size(64.dp)){
                         Icon(if(r.playing) icons.Pause else icons.PlayArrow,if(r.playing) "Pause" else "Play",Modifier.size(36.dp))
                     }
                     Action(icons.Forward30,"Forward 30 seconds"){n.skip(1)}

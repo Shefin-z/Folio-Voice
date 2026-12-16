@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.*
 
 data class Reading(val book:Book?=null,val chapters:List<Chapter> = emptyList(),val lines:List<String> = emptyList(),
                    val pos:Int=0,val playing:Boolean=false,val waiting:Boolean=false,val done:Boolean=false,
-                   val error:String?=null,val turn:Int=0){
+                   val error:String?=null,val turn:Int=0,val loading:Boolean=false){
     val chapter get()=chapters.at(pos)
     val index get()=pos-(chapter?.start ?: 0)
     val progress get()=if(done) 1f else pos.toFloat()/(book?.count ?: 1)
@@ -32,7 +32,7 @@ class Narrator(val app:Folio) {
     var service:Playback?=null
     private var gate:CompletableDeferred<Unit>?=null
     val p get()=app.options.value
-    val lang get()=languageFor(r.book?.lang.orEmpty(),p,speech.catalog.value.languages)
+    val lang get()=speechLanguage(r.book?.lang.orEmpty(),p,speech.catalog.value)
     init {
         app.scope.launch {
             val initial=app.settings.data.first()
@@ -54,6 +54,7 @@ class Narrator(val app:Folio) {
     fun open(id:String,play:Boolean=false,at:Int?=null) {
         opening?.cancel()
         stop()
+        r=Reading(loading=true)
         opening=app.scope.launch {
             try {
                 val book=app.dao.book(id) ?: error("Document is missing")
@@ -61,12 +62,13 @@ class Narrator(val app:Folio) {
                 val pos=(at ?: book.pos).coerceIn(0,book.count-1)
                 val c=chapters.at(pos) ?: error("Import the original document again")
                 val lines=withContext(Dispatchers.IO){ app.directory(id).linesAt(c) }
+                currentCoroutineContext().ensureActive()
                 r=Reading(book,chapters,lines,pos,done=at==null && book.finished)
                 val now=System.currentTimeMillis()
                 app.dao.opened(id,now)
                 app.dao.visit(Visit(book=id,at=now,pos=pos))
                 if(play) this@Narrator.play()
-            } catch(e:Exception){ if(e !is CancellationException) fail("Reimport this document to read it. ${e.message}") }
+            } catch(e:Exception){ if(e !is CancellationException) r=Reading(error="Unable to open this book. Reimport it if the file is missing. ${e.message}") }
         }
     }
     fun close(){

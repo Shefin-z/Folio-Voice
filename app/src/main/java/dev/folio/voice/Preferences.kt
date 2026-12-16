@@ -98,7 +98,7 @@ import kotlin.math.roundToInt
     val n=player
     val p=options
     val info by n.speech.catalog.collectAsStateWithLifecycle()
-    val tag=languageFor(reading.book?.lang.orEmpty(),p,info.languages)
+    val tag=speechLanguage(reading.book?.lang.orEmpty(),p,info)
     val key="voice.${info.engine}.$tag"
     val voices=info.voices.filter { it.locale.toLanguageTag()==tag && it.local() }
     fun change(name:String,value:String){ task { app.set(name,value).join();app.options.first {it[name]==value};n.refresh() } }
@@ -108,8 +108,9 @@ import kotlin.math.roundToInt
         Choose("Speech engine",p["engine"].orEmpty(),mapOf("" to "System default")+info.engines,n::changeEngine)
         if(info.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         info.error?.let {Text(it,color=colors.error)}
+        info.warning?.let {Hint(it)}
         Choose("Language",p["language"].orEmpty(),mapOf("" to "Automatic · $tag")+info.languages.associateWith {Locale.forLanguageTag(it).displayName+" ($it)"}){change("language",it)}
-        Choose("Offline voice",p[key].orEmpty(),mapOf("" to (voices.firstOrNull()?.let {"Automatic · ${it.name}"} ?: "No offline voice"))+voices.associate {it.name to it.name}){change(key,it)}
+        Choose("Offline voice",p[key].orEmpty(),mapOf("" to (voices.find {it.name==info.defaultVoice}?.let {"Automatic · ${it.name}"} ?: voices.firstOrNull()?.let {"Automatic · ${it.name}"} ?: "No offline voice"))+voices.associate {it.name to it.name}){change(key,it)}
         if(!info.loading && (voices.isEmpty() || (!p[key].isNullOrEmpty() && voices.none {it.name==p[key]}))) Hint("Install a voice for $tag and reload. Only voices reported as local by the engine are used.")
         Label("Delivery · $tag")
         OptionRange("Speech speed","speed.$tag",100,40..350,"%",5,true)

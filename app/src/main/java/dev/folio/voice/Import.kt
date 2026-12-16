@@ -37,8 +37,10 @@ fun pageBitmap(file:File,page:Int,edge:Int=2100):Bitmap {
     }
 }
 fun sampled(file:File,edge:Int):Bitmap? {
-    val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+    require(edge>0)
+    val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true; inSampleSize=1 }
     BitmapFactory.decodeFile(file.path,opts)
+    if(opts.outWidth<=0 || opts.outHeight<=0) return null
     while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize>edge) opts.inSampleSize*=2
     opts.inJustDecodeBounds=false
     return BitmapFactory.decodeFile(file.path,opts)
@@ -114,8 +116,8 @@ class Importer(val app:Folio){
             try {
                 require(uri==null || uri.scheme=="content") { "Choose a file using the Android picker." }
                 val title=name ?: uri?.let { u ->
-                    cr.query(u,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null }
-                } ?: "Shared text.txt"
+                    runCatching {cr.query(u,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null }}.getOrNull()
+                } ?: uri?.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.takeIf { it.substringAfterLast('.').lowercase() in types } ?: "Shared text.txt"
                 val ext=title.substringAfterLast('.',"").lowercase().ifEmpty { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(uri?.let { cr.getType(it) }) ?: "txt" }
                 require(ext in types) { "Unsupported file type: $ext" }
                 status.value="Importing $title"
@@ -138,28 +140,31 @@ class Importer(val app:Folio){
                 val dir=app.directory(id)
                 val old=app.dao.book(id)
                 if(old!=null && dir.resolve("0.txt").exists()) return@withLock id
+                val stage=File(app.cacheDir,"incoming-$id")
+                stage.deleteRecursively()
+                check(stage.mkdirs()) { "Unable to prepare book storage" }
+                val chapters=mutableListOf<Chapter>()
+                var count=0
+                val excluded=if(old==null) emptySet() else app.dao.chaptersAll().filter { it.book==id && it.excluded }.map {it.start}.toSet()
+                fun savePart(metadata:Manuscript,part:Part){
+                    val lines=sentences(part.text,metadata.lang)
+                    if(lines.isEmpty() && ext!="pdf") return
+                    val output=lines.ifEmpty { listOf(" ") }
+                    stage.resolve("$count.txt").bufferedWriter().use { w -> output.forEach { w.appendLine(it) } }
+                    chapters.add(Chapter(id,count,part.title.ifBlank { metadata.title.ifBlank {title.substringBeforeLast('.')} },output.size,part.page,count in excluded))
+                    count+=output.size
+                    status.value="Importing $title · ${chapters.size} sections"
+                }
                 val book=when(ext){
                     "pdf" -> pdf(file)
                     "jpg","jpeg","png","bmp","webp" -> Manuscript(cover=sampled(file,480)?.jpeg()).apply {
                         parts.add(Part("Image",recognize(requireNotNull(sampled(file,2600)))))
                     }
-                    else -> parse(file,ext)
+                    else -> try {parse(file,ext,if(ext=="epub") ::savePart else null)}
+                        catch(e:java.util.zip.ZipException){throw IllegalArgumentException("This is not a valid $ext archive. Download the book again or choose the original EPUB file instead of an extracted folder.",e)}
                 }
-                val stage=File(app.cacheDir,"incoming-$id")
-                stage.deleteRecursively()
-                stage.mkdirs()
-                val chapters=mutableListOf<Chapter>()
-                var count=0
-                val excluded=if(old==null) emptySet() else app.dao.chaptersAll().filter { it.book==id && it.excluded }.map {it.start}.toSet()
                 val label=book.title.ifBlank { title.substringBeforeLast('.') }.take(512)
-                for(part in book.parts) {
-                    val lines=sentences(part.text,book.lang)
-                    if(lines.isEmpty() && ext!="pdf") continue
-                    val output=lines.ifEmpty { listOf(" ") }
-                    stage.resolve("$count.txt").bufferedWriter().use { w -> output.forEach { w.appendLine(it) } }
-                    chapters.add(Chapter(id,count,part.title.ifBlank { label },output.size,part.page,count in excluded))
-                    count+=output.size
-                }
+                for(part in book.parts) savePart(book,part)
                 require(count>0) { "No readable text found. OCR supports Latin script." }
                 book.cover?.let { stage.resolve("cover").writeBytes(it) }
                 if(ext=="pdf") file.copyTo(stage.resolve("page.pdf"))

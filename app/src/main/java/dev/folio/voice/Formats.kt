@@ -11,7 +11,9 @@ import java.util.zip.ZipFile
 
 data class Part(val title:String,val text:String,val page:Int=-1)
 data class Manuscript(var title:String="",var author:String="",var lang:String="",var cover:ByteArray?=null,
-                      val parts:MutableList<Part> = mutableListOf())
+                      val parts:MutableList<Part> = mutableListOf(),val sink:((Manuscript,Part)->Unit)?=null) {
+    fun addPart(part:Part){ if(sink==null) parts.add(part) else sink.invoke(this,part) }
+}
 val types=setOf("epub","txt","html","htm","xhtml","fb2","fb2zip","docx","mobi","azw","azw3","rtf","pdf","jpg","jpeg","png","webp","bmp")
 private const val MAX=24*1024*1024
 private fun xml(bytes:ByteArray)=Jsoup.parse(bytes.inputStream(),null,"",Parser.xmlParser())
@@ -22,7 +24,7 @@ private fun decode(data:ByteArray):String=when {
     else -> data.toString(Charsets.UTF_8).removePrefix("\uFEFF")
 }
 class Archive(val zip:ZipFile){
-    private var budget=MAX*3
+    private var budget=MAX*8
     fun bytes(path:String):ByteArray {
         val item=zip.getEntry(path) ?: error("Missing file in archive: $path")
         require(item.size in 0..minOf(MAX,budget).toLong()) { "Archive is too large" }
@@ -41,7 +43,7 @@ private fun Manuscript.blocks(input:List<Pair<Boolean,String>>,fallback:String){
     var heading=fallback
     val buffer=StringBuilder()
     fun flush(){
-        if(buffer.isNotBlank()) parts.add(Part(heading,buffer.toString()))
+        if(buffer.isNotBlank()) addPart(Part(heading,buffer.toString()))
         buffer.clear()
     }
     for((head,text) in input){
@@ -56,13 +58,13 @@ private fun Manuscript.html(doc:Document,fallback:String){
     val blocks=doc.select("h1,h2,h3,h4,p,li,blockquote,pre,td,div,section,article")
         .filter { it.select("h1,h2,h3,h4,p,li,blockquote,pre,td,div,section,article").size==1 }
         .map { it.tagName().matches(Regex("h[1-4]")) to it.text() }
-    if(blocks.none { it.second.isNotBlank() }) parts.add(Part(fallback,doc.body().wholeText()))
+    if(blocks.none { it.second.isNotBlank() }) addPart(Part(fallback,doc.body().wholeText()))
     else blocks(blocks,fallback)
 }
-private fun epub(a:Archive):Manuscript {
+private fun epub(a:Archive,sink:((Manuscript,Part)->Unit)?=null):Manuscript {
     val root=a.doc("META-INF/container.xml").local("rootfile")!!.attr("full-path")
     val opf=a.doc(root)
-    val m=Manuscript(opf.value("title"),opf.value("creator"),opf.value("language"))
+    val m=Manuscript(opf.value("title"),opf.value("creator"),opf.value("language"),sink=sink)
     val items=opf.select("item").associateBy { it.id() }
     val cover=opf.selectFirst("meta[name=cover]")?.attr("content")
     val image=items[cover] ?: items.values.find { it.attr("properties").contains("cover-image") }
@@ -104,12 +106,12 @@ private fun docx(a:Archive):Manuscript{
     },m.title)
     return m
 }
-fun parse(file:File,ext:String):Manuscript {
+fun parse(file:File,ext:String,sink:((Manuscript,Part)->Unit)?=null):Manuscript {
     if(ext in setOf("epub","docx","fb2zip") || (ext=="fb2" && file.inputStream().use { it.read()==80 })){
         return ZipFile(file).use { z ->
             val a=Archive(z)
             when(ext){
-                "epub" -> epub(a)
+                "epub" -> epub(a,sink)
                 "docx" -> docx(a)
                 else -> fb2(a.doc(z.entries().asSequence().first { it.name.endsWith(".fb2",true) }.name))
             }

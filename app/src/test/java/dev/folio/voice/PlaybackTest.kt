@@ -78,7 +78,27 @@ class PlaybackTest {
         main.idleFor(Duration.ofSeconds(42))
         assertEquals(0L,n.timer.value)
         assertFalse(n.state.value.playing)
+        n.speech.catalog.value=n.speech.catalog.value.copy(voices=n.speech.catalog.value.voices.filter {it.name!="B"})
+        runBlocking {n.speech.configure("en-US",mapOf("voice.local.en-US" to "B"))}
+        assertEquals("A",engine.currentVoice.name)
+        assertTrue(n.speech.catalog.value.warning.orEmpty().contains("unavailable"))
         n.speech.release()
         assertTrue(engine.isShutdown)
+    }
+    @Test fun automaticLanguageChoosesDownloadedDialect(){
+        val online=Voice("online-au",Locale.forLanguageTag("en-AU"),Voice.QUALITY_NORMAL,Voice.LATENCY_NORMAL,true,emptySet())
+        val local=Voice("offline-us",Locale.US,Voice.QUALITY_NORMAL,Voice.LATENCY_NORMAL,false,emptySet())
+        val c=Catalog(languages=listOf("en-AU","en-US"),voices=listOf(online,local),loading=false)
+        assertEquals("en-US",speechLanguage("en",emptyMap(),c))
+        assertEquals("en-AU",speechLanguage("en",mapOf("language" to "en-AU"),c))
+    }
+    @Test fun unresponsiveEngineReportsAnActionableError(){
+        val app=RuntimeEnvironment.getApplication() as Folio
+        val n=app.player
+        until {ShadowTextToSpeech.getLastTextToSpeechInstance()!=null}
+        main.idleFor(Duration.ofSeconds(20))
+        assertFalse(n.speech.catalog.value.loading)
+        assertTrue(n.speech.catalog.value.error.orEmpty().contains("Reload"))
+        n.speech.release()
     }
 }

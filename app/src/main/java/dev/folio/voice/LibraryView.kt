@@ -33,6 +33,8 @@ import java.util.Locale
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 
 private val sample="""Chapter 1 · The landing
 At nine each evening a little ferry crossed the river with every light on.
@@ -50,7 +52,11 @@ The river opened like a book. Somewhere beyond the last row of houses, a shore o
 @Composable fun Cover(book:Book?,width:Int){
     val app=activity.app
     val img by produceState<ImageBitmap?>(null,book?.id){
-        if(book!=null) value=withContext(Dispatchers.IO){ sampled(app.directory(book.id).resolve("cover"),780)?.asImageBitmap() }
+        if(book!=null) value=withContext(Dispatchers.IO){
+            try { sampled(app.directory(book.id).resolve("cover"),width*3)?.asImageBitmap() }
+            catch(e:CancellationException){throw e}
+            catch(_:Exception){null}
+        }
     }
     Box(Modifier.width(width.dp).aspectRatio(.71f).clip(RoundedCornerShape(4.dp,10.dp,10.dp,4.dp))){
         if(img!=null) Image(img!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
@@ -79,8 +85,9 @@ The river opened like a book. Somewhere beyond the last row of houses, a shore o
     var menu by remember { mutableStateOf(false) }
     var paste by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf<Book?>(null) }
-    val picker=rememberLauncherForActivityResult(OpenMultipleDocuments()){files(it)}
-    val folder=rememberLauncherForActivityResult(OpenDocumentTree()){it?.let { u -> task { files(app.importer.scan(u)) } }}
+    val picker=rememberLauncherForActivityResult(OpenDocument()){it?.let {u -> files(listOf(u))}}
+    val multiple=rememberLauncherForActivityResult(OpenMultipleDocuments()){files(it)}
+    val folder=rememberLauncherForActivityResult(OpenDocumentTree()){it?.let {u -> scanFolder(u)}}
     val recent=books.firstOrNull { it.opened>0 }
     val sort=p["sort"] ?: "Recent"
     val shown=remember(books,query,sort){
@@ -139,6 +146,10 @@ The river opened like a book. Somewhere beyond the last row of houses, a shore o
                         Text(b.title,maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
                         Hint(listOf(b.author,b.format.uppercase(),if(!app.directory(b.id).isDirectory) "Reimport file" else if(b.finished) "Finished" else "${100L*b.pos/b.count}%").filter { it.isNotBlank() }.joinToString("  ·  "))
                         LinearProgressIndicator(progress={ if(b.finished) 1f else b.pos.toFloat()/b.count },modifier=Modifier.fillMaxWidth())
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            FilledTonalButton(onClick={open(b.id)},modifier=Modifier.semantics {contentDescription="Read ${b.title}"},contentPadding=PaddingValues(horizontal=14.dp)){Text(if(b.pos>0) "Resume" else "Read")}
+                            OutlinedButton(onClick={open(b.id,play=true)},modifier=Modifier.semantics {contentDescription="Listen to ${b.title}"},contentPadding=PaddingValues(horizontal=14.dp)){Icon(icons.PlayArrow,null,Modifier.size(16.dp));Text("Listen")}
+                        }
                     }
                     Action(icons.MoreVert,"Book details"){remove=b}
                 }
@@ -148,8 +159,9 @@ The river opened like a book. Somewhere beyond the last row of houses, a shore o
         Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)){
             ExtendedFloatingActionButton(onClick={menu=true},icon={Icon(icons.Add,null)},text={Text("Add book")},containerColor=colors.primary,contentColor=colors.onPrimary)
             DropdownMenu(menu,{menu=false}){
-                DropdownMenuItem({Text("Choose files")},{menu=false;picker.launch(arrayOf("*/*"))},leadingIcon={Icon(icons.FileOpen,null)})
-                DropdownMenuItem({Text("Scan folder")},{menu=false;folder.launch(null)},leadingIcon={Icon(icons.FolderOpen,null)})
+                DropdownMenuItem({Text("Choose one book")},{menu=false;picker.launch(arrayOf("*/*"))},leadingIcon={Icon(icons.FileOpen,null)})
+                DropdownMenuItem({Text("Choose multiple files")},{menu=false;multiple.launch(arrayOf("*/*"))},leadingIcon={Icon(icons.LibraryBooks,null)})
+                DropdownMenuItem({Text("Choose books from folder")},{menu=false;folder.launch(null)},leadingIcon={Icon(icons.FolderOpen,null)})
                 DropdownMenuItem({Text("Paste text")},{menu=false;paste=true},leadingIcon={Icon(icons.ContentPaste,null)})
             }
         }

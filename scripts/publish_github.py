@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-OWNER, NAME, TAG = 'Shefin-z', 'Folio-Voice', 'v1.0.0-preview'
+OWNER, NAME, TAG = 'Shefin-z', 'Folio-Voice', 'v1.0.1'
 REPO = f'{OWNER}/{NAME}'
 
 def credentials():
@@ -84,7 +84,7 @@ def main():
         if error.code != 404:
             raise
         release = api('POST', f'/repos/{REPO}/releases', {'tag_name': TAG, 'target_commitish': 'main',
-                      'name': 'Folio Voice 1.0 · Debug preview', 'body': body, 'draft': False, 'prerelease': False})
+                      'name': 'Folio Voice 1.0.1 · EPUB import and speech fixes', 'body': body, 'draft': False, 'prerelease': False})
     existing_assets = {a['name']: a for a in release['assets']}
     for filename in ['folio-voice-phone-debug.apk', 'folio-voice-watch-debug.apk', 'folio-voice-html-preview.zip',
                      'folio-voice-source.zip', 'SHA256SUMS.txt']:
