@@ -2,6 +2,8 @@
 
 ## Implemented
 
+- Version 1.0.1 adds selectable folder imports, explicit per-book Read/Listen controls, streamed EPUB parsing, safe cover sampling and offline-voice fallback. See FIXES_1.0.1.md.
+
 - Native Material 3 library, search, recent history, sort, covers, metadata and removal.
 - File picker, Android share/open intents, pasted text, folder scanning and SHA-256 deduplication.
 - EPUB spine order and chapter names, FB2/FB2ZIP sections, DOCX headings, HTML, TXT and common RTF control words.

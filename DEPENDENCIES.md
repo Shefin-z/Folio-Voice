@@ -23,6 +23,11 @@ Versions are pinned in the Gradle build files. No cloud speech client is include
 | JUnit | 4.13.2 | EPL 1.0 | Tests only |
 | Robolectric | 4.15.1 | MIT | Android simulation tests only |
 | Playwright | 1.58.2 | Apache 2.0 | HTML preview tests only |
+| AndroidX Compose UI test | Compose BOM version | Apache 2.0 | JVM UI interaction tests only |
+| AndroidX Test core | 1.6.1 | Apache 2.0 | Device tests only |
+| UI Automator | 2.3.0 | Apache 2.0 | Device tests only |
+
+The hosted emulator validation installs eSpeak 1.52.0 from F-Droid as a separate test-only TTS engine. It is GPLv3-or-later and is not bundled with Folio Voice. Its package and source are available from [F-Droid](https://f-droid.org/en/packages/com.reecedunn.espeak/).
 
 The Android port of PDFBox explicitly supports Android and publishes its Apache license. jsoup supports Android with Java desugaring, enabled here. License names for the integrated versions were also inspected in their downloaded Maven POMs. Google libraries are governed by their own terms. Their inclusion does not make the whole dependency graph open source.
 

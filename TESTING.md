@@ -1,8 +1,22 @@
 # Validation report
 
-Validation was performed on Windows with JDK 21 and Android SDK 36. Local checks use Gradle 8.11.1. The owner has not approved phone installation or changes. ADB reported no device on December 16, 2026.
+Validation uses Windows with JDK 21 and Android SDK 36, plus GitHub-hosted Linux runners. Gradle is pinned to 8.11.1. Physical OPPO/ColorOS checks have not been performed.
 
-## Results on December 16, 2026
+## Version 1.0.1 regression coverage
+
+The final local run passed 28 tests with zero failures, errors or skips, including the 22-book corpus test. Phone and watch debug builds and the instrumentation-test APK assembled successfully. Android lint reported zero errors and 19 warnings. The HTML preview passed all 14 Playwright checks without uncaught browser errors.
+
+The original cover-decoding ArithmeticException was reproduced with both valid and damaged images before fixing it. New tests cover bounded cover decoding, readable invalid-archive errors, opaque content-provider URIs without filename metadata, rapid book switching, individual per-book Read buttons, separate saved positions, checked-only folder imports, offline dialect selection, missing saved voices and unresponsive speech engines.
+
+The private local corpus contained 1,620 EPUB files. A read-only archive-structure audit found 1,617 standard container/spine records, two non-ZIP files and one malformed XML document. Full imports were run against 22 selected real books, including the largest files, with cover decoding, section counts and chapter files checked. The largest selected import produced more than 5,500 sections and one million sentences. Private book files and names are excluded from release artifacts and hosted tests.
+
+The Compose UI tests and other test classes run in separate JVMs to isolate process-wide test dispatchers. The local corpus test requires FOLIO_EPUB_CORPUS and is intentionally skipped on hosted runners where those private files are unavailable. Hosted emulator tests use generated EPUBs and a separately installed offline eSpeak engine.
+
+The local PC emulator reached ADB but repeatedly lost Android graphics and package services. Those unsuccessful install/playback attempts are not counted as validation. The separate hosted emulator workflow reports the native device checks.
+
+The fresh hosted [Android checks](https://github.com/Shefin-z/Folio-Voice/actions/runs/49811902385) passed the 1.0.1 build, JVM tests and lint. One local-only corpus test is skipped on that runner. A preceding hosted attempt was blocked by Maven Central HTTP 429 while downloading Robolectric's Android runtime; the workflow now uses Google's Maven Central mirror for that test dependency.
+
+## Original 1.0 results on December 16, 2026
 
 - Phone and watch debug APKs built successfully.
 - All 18 automated tests passed, with no skipped tests. This includes 13 parser/reading tests, one playback test, two persistence/startup tests and two rendering/PDF tests.
@@ -41,8 +55,8 @@ The HTML preview has separate Playwright interaction tests in `scripts/prototype
 - Watch pairing and reconnection, Android Auto host acceptance and controls.
 - Android 10 and Android 16 device runs, TalkBack, large fonts, rotation and long-session battery behavior.
 
-The Android 10 emulator did not reach ADB readiness in the available host configuration. A replacement emulator download was rejected by automatic approval review. No real device installation is claimed.
+The first local Android 10 emulator configuration did not boot reliably. Subsequent local configurations reached ADB but still restarted framework/graphics services. Hardware validation must use a stable emulator or physical device.
 
 ## Build reproducibility
 
-An external process twice changed the wrapper URL to Gradle 9.7.1 while retaining the checksum for 8.11.1. The project wrapper was restored to 8.11.1. Final verification uses the cached 8.11.1 executable to avoid that interference. Keep the wrapper version and checksum together when making future upgrades.
+The Gradle 8.11.1 distribution checksum, AGP 8.10.1 and Kotlin 2.1.21 are pinned. Keep wrapper versions and checksums together when upgrading. The locally built 1.0.1 APK uses the original development signing certificate. Hosted CI builds use their runner's separate development certificate.

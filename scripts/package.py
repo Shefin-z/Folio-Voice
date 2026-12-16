@@ -9,7 +9,7 @@ out = root / 'dist'
 out.mkdir(exist_ok=True)
 for module, label in [('app', 'folio-voice-phone-debug.apk'), ('wear', 'folio-voice-watch-debug.apk')]:
     shutil.copy2(root / module / 'build/outputs/apk/debug' / f'{module}-debug.apk', out / label)
-for name in ['README.md', 'FEATURES.md', 'DEPENDENCIES.md', 'TESTING.md', 'SOURCE_REVIEW.md']:
+for name in ['README.md', 'FEATURES.md', 'DEPENDENCIES.md', 'TESTING.md', 'SOURCE_REVIEW.md', 'FIXES_1.0.1.md']:
     shutil.copy2(root / name, out / name)
 with zipfile.ZipFile(out / 'folio-voice-source.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
     for file in root.rglob('*'):
