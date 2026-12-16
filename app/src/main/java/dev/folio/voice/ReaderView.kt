@@ -56,6 +56,8 @@ import androidx.core.content.ContextCompat
     }
     val voices by n.speech.catalog.collectAsStateWithLifecycle()
     val speed=p.num("speed."+speechLanguage(book.lang,p,voices),100)
+    val chapterSeconds = remember(r.pos,r.done,r.lines,r.chapters,speed) { r.seconds(speed,false) }
+    val bookSeconds = remember(r.pos,r.done,r.lines,r.chapters,speed) { r.seconds(speed,true) }
     val timer by n.timer.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
     var mark by remember { mutableStateOf<Int?>(null) }
@@ -147,8 +149,8 @@ import androidx.core.content.ContextCompat
                 else if(p.on("learn") && r.playing) Hint("Repetition ${r.turn} of ${p.num("reps",2)}")
                 LinearProgressIndicator(progress={r.progress},modifier=Modifier.fillMaxWidth().padding(top=6.dp))
                 Row(Modifier.fillMaxWidth().padding(top=5.dp),horizontalArrangement=Arrangement.SpaceBetween){
-                    Text(if(r.done) "Finished" else "${(r.progress*100).toInt()}%  ·  ~${estimate(r.seconds(speed,true))} left",fontSize=12.sp)
-                    Text("${r.index+1} / ${c.size}  ·  ~${estimate(r.seconds(speed,false))}",fontSize=12.sp)
+                    Text(if(r.done) "Finished" else "${(r.progress*100).toInt()}%  ·  ~${estimate(bookSeconds)} left",fontSize=12.sp)
+                    Text("${r.index+1} / ${c.size}  ·  ~${estimate(chapterSeconds)}",fontSize=12.sp)
                 }
                 Row(Modifier.fillMaxWidth().padding(top=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceEvenly){
                     Action(icons.SkipPrevious,"Previous sentence"){n.step(-1)}

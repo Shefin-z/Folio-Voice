@@ -61,14 +61,13 @@ class Speech(private val app:Folio){
     private var engine:TextToSpeech?=null
     private var generation=0
     private var serial=0L
-    private var pending:CompletableDeferred<Unit>?=null
+    private val pending = mutableMapOf<String, CompletableDeferred<Unit>>()
     private var initialization:Job?=null
     private fun result(id:String?,success:Boolean){
         app.scope.launch(Dispatchers.Main) {
-            if(id==serial.toString()) {
-                if(success) pending?.complete(Unit)
-                else pending?.completeExceptionally(IllegalStateException("Voice failed. Check downloaded voice data."))
-            }
+            val reply = pending.remove(id) ?: return@launch
+            if (success) reply.complete(Unit)
+            else reply.completeExceptionally(IllegalStateException("Voice failed. Check downloaded voice data."))
         }
     }
     fun init(pkg:String){
@@ -137,18 +136,39 @@ class Speech(private val app:Folio){
         catalog.value=data.copy(warning=if(name.isNotBlank() && chosen!=null && chosen.name!=name) "Saved voice is unavailable. Using ${chosen.name}." else null)
         check(t.setSpeechRate(p.num("speed.$lang",100)/100f)==0 && t.setPitch(p.num("pitch.$lang",100)/100f)==0) { "Engine rejected speed or pitch" }
     }
-    suspend fun speak(text:String,pause:Int) {
-        for(chunk in chunks(text,TextToSpeech.getMaxSpeechInputLength().coerceAtMost(3500),pause)){
-            currentCoroutineContext().ensureActive()
-            val reply=CompletableDeferred<Unit>()
-            pending=reply
-            val id=(++serial).toString()
-            check(engine?.speak(chunk.text,TextToSpeech.QUEUE_FLUSH,Bundle().apply { if(sessionId>0) putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID,sessionId) },id)==0) { "Speech request failed" }
-            check(withTimeoutOrNull(45000L+chunk.text.length*550L){reply.await()}!=null) { "Speech engine stopped responding" }
-            if(chunk.pause>0) delay(chunk.pause.toLong())
+    val maxInputLength get() = TextToSpeech.getMaxSpeechInputLength().coerceAtMost(3500)
+
+    class Utterance(private val completion: Deferred<Unit>, private val length: Int) {
+        suspend fun await() {
+            check(withTimeoutOrNull(45000L + length * 550L) { completion.await() } != null) {
+                "Speech engine stopped responding"
+            }
         }
     }
-    fun stop(){ serial++; pending?.cancel(); pending=null; engine?.stop() }
+
+    fun enqueue(text: String): Utterance {
+        val id = (++serial).toString()
+        val reply = CompletableDeferred<Unit>()
+        pending[id] = reply
+        val params = Bundle().apply { if(sessionId > 0) putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, sessionId) }
+        check(engine?.speak(text, TextToSpeech.QUEUE_ADD, params, id) == TextToSpeech.SUCCESS) { "Speech request failed" }
+        return Utterance(reply, text.length)
+    }
+
+    suspend fun speak(text:String,pause:Int) {
+        for (chunk in chunks(text, maxInputLength, pause)) {
+            currentCoroutineContext().ensureActive()
+            enqueue(chunk.text).await()
+            if(chunk.pause > 0) delay(chunk.pause.toLong())
+        }
+    }
+
+    fun stop() {
+        if (pending.isEmpty()) return
+        pending.values.forEach { it.cancel() }
+        pending.clear()
+        engine?.stop()
+    }
     fun release(){ shutdown(); runCatching { effect?.release() } }
     fun shutdown(){ generation++; initialization?.cancel(); stop(); engine?.shutdown(); engine=null }
 }

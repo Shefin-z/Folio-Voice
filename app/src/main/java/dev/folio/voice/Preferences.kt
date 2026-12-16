@@ -116,7 +116,7 @@ import kotlin.math.roundToInt
         OptionRange("Speech speed","speed.$tag",100,40..350,"%",5,true)
         OptionRange("Pitch","pitch.$tag",100,50..200,"%",5,true)
         OptionRange("Punctuation pause","comma.$tag",0,0..2000," ms",50)
-        OptionRange("Sentence pause","end.$tag",150,0..5000," ms",50)
+        OptionRange("Sentence pause","end.$tag",0,0..5000," ms",50)
         OutlinedTextField(example,{example=it},label={Text("Preview text")},modifier=Modifier.fillMaxWidth(),maxLines=4)
         Row {
             Button({n.preview(example)},enabled=example.isNotBlank() && !info.loading){Text("Preview voice")}

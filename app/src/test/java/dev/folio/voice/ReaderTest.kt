@@ -94,6 +94,18 @@ class ReaderTest {
         assertEquals(2,c.count {it.pause==180})
         assertEquals(s.replace(" ",""),c.joinToString(""){it.text})
     }
+    @Test fun chapterEstimateScalesToLargeBooks(){
+        val entries=List(6000){Chapter("book",it*10,"Chapter $it",10,-1,it==1)}
+        var lookups=0
+        val counted=object:AbstractList<Chapter>(){
+            override val size get()=entries.size
+            override fun get(index:Int):Chapter {lookups++;return entries[index]}
+        }
+        val reading=Reading(chapters=counted,lines=listOf("x".repeat(32)),pos=2)
+        assertEquals(16,reading.seconds(100,false))
+        assertTrue("Single-chapter estimate read $lookups rows",lookups<32)
+        assertEquals((60000-10-2)*2,reading.seconds(100,true))
+    }
     @Test fun skipExcluded(){
         val cs=List(4){Chapter("x",it*10,"section",10,-1,it==1 || it==2)}
         assertEquals(30,cs.playable(10));assertEquals(9,cs.playable(29,-1))

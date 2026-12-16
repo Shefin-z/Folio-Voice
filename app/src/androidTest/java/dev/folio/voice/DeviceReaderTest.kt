@@ -68,15 +68,23 @@ class DeviceReaderTest {
         waitFor("Engine did not initialize"){!app.player.speech.catalog.value.loading}
         assertNull(app.player.speech.catalog.value.error)
         assertTrue(app.player.speech.catalog.value.voices.any {it.local()})
-        runBlocking {app.set("language","usa").join();app.set("speed.en-US",180).join();app.set("end.en-US",0).join()}
+        runBlocking {app.set("language","usa").join();app.set("speed.en-US",180).join()}
         instrument.runOnMainSync {app.player.play()}
         waitFor("Real speech did not advance: ${app.player.state.value.error}",45){app.player.state.value.pos>0 || app.player.state.value.done}
         assertNull(app.player.state.value.error)
+        instrument.runOnMainSync {app.player.pause()}
+        val pausedAt = app.player.state.value.pos
+        assertFalse(app.player.state.value.playing)
+        SystemClock.sleep(1200)
+        assertEquals(pausedAt, app.player.state.value.pos)
         instrument.uiAutomation.takeScreenshot()?.let {image ->
             File(app.cacheDir,"device-reader.png").outputStream().use {image.compress(Bitmap.CompressFormat.PNG,100,it)}
             image.recycle()
         }
+        instrument.runOnMainSync {app.player.play()}
+        waitFor("Speech did not resume after pausing the queue",45) {
+            app.player.state.value.pos > pausedAt || app.player.state.value.done
+        }
         instrument.runOnMainSync {app.player.pause()}
-        assertFalse(app.player.state.value.playing)
     }
 }

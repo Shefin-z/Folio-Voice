@@ -76,11 +76,21 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
         else registerReceiver(noisy,IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         Wearable.getMessageClient(this).addListener(this)
         scope.launch {
+            var lastNotice: Triple<String,Int?,Boolean>? = null
+            var lastWatch: Triple<String,Int,Boolean>? = null
             player.state.collect { r ->
                 if(r.book!=null) {
                     update(r)
-                    if(hasNotice) notifications.notify(7,notice(r))
-                    publish(r)
+                    val noticeState = Triple(r.book.id, r.chapter?.start, r.playing)
+                    if (hasNotice && noticeState != lastNotice) {
+                        notifications.notify(7,notice(r))
+                        lastNotice = noticeState
+                    }
+                    val watchState = Triple(r.book.id, (r.progress * 100).toInt(), r.playing)
+                    if (watchState != lastWatch) {
+                        publish(r)
+                        lastWatch = watchState
+                    }
                 }
             }
         }
@@ -114,19 +124,30 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
         }
         return START_NOT_STICKY
     }
+    private var metadataBook: Book? = null
+    private var metadataChapter: Chapter? = null
+    private var metadataSpeed = 0
+    private var sentenceMillis = 500L
+
     private fun update(r:Reading) {
         val b=r.book ?: return
         val speed=player.p.num("speed.${player.lang}",100)
-        val time=(r.lines.sumOf { it.length }.toLong()*6250/speed.coerceAtLeast(1)/r.lines.size.coerceAtLeast(1)).coerceAtLeast(500)
-        session.setMetadata(MediaMetadata.Builder()
-            .putString(MediaMetadata.METADATA_KEY_TITLE,b.title)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST,b.author)
-            .putString(MediaMetadata.METADATA_KEY_ALBUM,r.chapter?.title)
-            .putLong(MediaMetadata.METADATA_KEY_DURATION,b.count*time).build())
+        val chapter = r.chapter
+        if (metadataBook != b || metadataChapter != chapter || metadataSpeed != speed) {
+            metadataBook = b
+            metadataChapter = chapter
+            metadataSpeed = speed
+            sentenceMillis = (r.lines.sumOf {it.length.toLong()} * 6250 / speed.coerceAtLeast(1) / r.lines.size.coerceAtLeast(1)).coerceAtLeast(500)
+            session.setMetadata(MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE,b.title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST,b.author)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM,chapter?.title)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION,b.count * sentenceMillis).build())
+        }
         session.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or
             PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
             PlaybackState.ACTION_REWIND or PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_STOP or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)
-            .setState(if(r.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,r.pos*time,if(r.playing) 1f else 0f).build())
+            .setState(if(r.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,r.pos*sentenceMillis,if(r.playing) 1f else 0f).build())
     }
     private fun notice(r:Reading):Notification {
         fun action(icon:Int,name:String,cmd:String)=Notification.Action.Builder(

@@ -1,6 +1,5 @@
-﻿Folio Voice 1.0.2 fixes a narration error that could ask for speech data for "usa" even with an English voice installed.
+﻿Folio Voice 1.0.3 improves reader responsiveness for long books and shortens the gap between spoken sentences.
 
-Download **folio-voice-phone-debug.apk** on your phone and choose **Update** to keep your library and reading positions.
+The reader now finds the current chapter with a binary search. In standard narration, Folio sends the next sentence to Android while the current sentence is playing. Pause and seek clear queued speech. The default sentence pause is zero milliseconds. Saved custom timing, pronunciation rules and Learn Mode continue to work.
 
-- Narration and voice preview now recognize US English locale aliases in saved settings and engine voice lists. Folio can use an installed offline voice by name when the engine rejects a language availability check.
-- Contents opens at your reading position, highlights the active chapter and labels it **Currently reading**. The chapter checkboxes still control which chapters play.
+Download **folio-voice-phone-debug.apk** and choose **Update** to keep your library and reading positions.

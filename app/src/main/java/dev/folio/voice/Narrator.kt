@@ -12,8 +12,10 @@ data class Reading(val book:Book?=null,val chapters:List<Chapter> = emptyList(),
     val index get()=pos-(chapter?.start ?: 0)
     val progress get()=if(done) 1f else pos.toFloat()/(book?.count ?: 1)
     fun seconds(speed:Int,all:Boolean):Int {
-        val left=chapters.filter { !it.excluded && (all || it==chapter) }
-            .sumOf { (it.start+it.size-maxOf(it.start,pos)).coerceAtLeast(0) }
+        val active = chapter ?: return 0
+        val left = if (all) chapters.sumOf {
+            if (it.excluded) 0 else (it.start + it.size - maxOf(it.start, pos)).coerceAtLeast(0)
+        } else if (active.excluded) 0 else active.start + active.size - pos
         val chars=lines.sumOf { it.length }.toFloat()/lines.size.coerceAtLeast(1)
         return if(done) 0 else (left*chars*100/16/speed.coerceAtLeast(1)).toInt()
     }
@@ -107,6 +109,8 @@ class Narrator(val app:Folio) {
             val saved=app.settings.data.first().asMap().mapKeys { it.key.name }.mapValues { it.value.toString() }
             app.options.first { it==saved }
             speech.configure(r.book!!.lang,p)
+            val language = lang
+            var queued: Speech.Utterance? = null
             var pos=if(r.done) 0 else r.pos
             while(currentCoroutineContext().isActive){
                 val target=r.chapters.playable(pos)
@@ -119,13 +123,29 @@ class Narrator(val app:Folio) {
                 }
                 move(target)
                 val source=r.lines[r.index]
-                val spoken=withContext(Dispatchers.Default){ pronounce(source,rules.value) }
+                val activeRules = rules.value
+                val sentencePause = p.num("end.$language",0)
+                val punctuationPause = p.num("comma.$language",0)
+                val continuous = !p.on("learn") && activeRules.isEmpty() && sentencePause == 0 && punctuationPause == 0
+                if (continuous && source.isNotBlank() && source.length <= speech.maxInputLength) {
+                    val current = queued ?: speech.enqueue(source)
+                    val next = r.lines.getOrNull(r.index + 1)
+                    queued = next?.takeIf { it.isNotBlank() && it.length <= speech.maxInputLength }?.let(speech::enqueue)
+                    current.await()
+                    pos = target + 1
+                    continue
+                }
+                if (queued != null) {
+                    speech.stop()
+                    queued = null
+                }
+                val spoken = if (activeRules.isEmpty()) source else withContext(Dispatchers.Default){ pronounce(source,activeRules) }
                 if(spoken.isNotBlank()){
                     val learn=p.on("learn")
                     val count=if(learn) p.num("reps",2).coerceIn(1,12) else 1
                     repeat(count){ n ->
                         r=r.copy(turn=n+1)
-                        speech.speak(spoken,p.num("comma.$lang",0))
+                        speech.speak(spoken,punctuationPause)
                         if(n<count-1) delay(p.num("repeatGap",1)*1000L)
                     }
                     if(learn && p.num("wait",0)>0){
@@ -136,7 +156,7 @@ class Narrator(val app:Folio) {
                         gate=null
                         r=r.copy(waiting=false)
                     }
-                    delay(p.num("end.$lang",150).toLong())
+                    delay(sentencePause.toLong())
                 }
                 pos=target+1
             }
@@ -180,8 +200,9 @@ class Narrator(val app:Folio) {
         seek(r.chapters.playable(pos,dir) ?: r.chapters.playable(pos,-dir) ?: r.pos)
     }
     fun chapter(dir:Int){
+        val start = r.chapter?.start ?: return
         val dest=if(dir>0) r.chapters.firstOrNull { it.start>r.pos && !it.excluded }
-        else r.chapters.lastOrNull { it.start<(r.chapter?.start ?: 0) && !it.excluded }
+        else r.chapters.lastOrNull { it.start<start && !it.excluded }
         dest?.let { seek(it.start) }
     }
     fun include(c:Chapter,enabled:Boolean){

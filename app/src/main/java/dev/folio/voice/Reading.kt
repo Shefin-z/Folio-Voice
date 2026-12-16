@@ -75,7 +75,11 @@ fun chunks(spoken:String, limit:Int, pause:Int):List<Chunk> = buildList {
         parts.forEachIndexed { j,s -> add(Chunk(s,if(j==parts.lastIndex && i<pieces.lastIndex) pause else 0)) }
     }
 }
-fun List<Chapter>.at(pos:Int) = lastOrNull { pos>=it.start }
+// Room returns chapters ordered by their starting sentence.
+fun List<Chapter>.at(pos: Int): Chapter? {
+    val index = binarySearchBy(pos) { it.start }
+    return getOrNull(if (index >= 0) index else -index - 2)
+}
 fun List<Chapter>.playable(pos:Int,direction:Int=1):Int? {
     if(pos<0) return null
     val c=at(pos) ?: return null
