@@ -17,6 +17,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
       - name: Install Android build packages
         run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
       - name: Build and test
