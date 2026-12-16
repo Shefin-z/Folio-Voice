@@ -13,18 +13,43 @@ data class Catalog(val engines:Map<String,String> = emptyMap(), val engine:Strin
 val speechAudio:AudioAttributes by lazy { AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build() }
 fun Voice.local() = !isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in features.orEmpty()
-fun languageFor(doc:String,options:Options,available:List<String>):String {
-    val tag=options["language"]?.takeIf { it.isNotBlank() } ?: doc.ifBlank { Locale.getDefault().toLanguageTag() }
-    val system=Locale.getDefault()
-    return available.find { it.equals(tag,true) } ?: available.find {
-        Locale.forLanguageTag(tag).language==system.language && it.equals(system.toLanguageTag(),true)
-    } ?: available.find {
-        Locale.forLanguageTag(it).language==Locale.forLanguageTag(tag).language
-    } ?: tag
+// Some engines and older preferences identify English (US) as "usa" or "eng-USA".
+fun speechTag(raw: String): String {
+    val parts = raw.trim().replace('_', '-').split('-')
+    val language = when (parts.first().lowercase(Locale.ROOT)) {
+        "usa" -> return "en-US"
+        "eng" -> "en"
+        "zho", "chi" -> "zh"
+        else -> parts.first()
+    }
+    val subtags = parts.drop(1).map { when (it.uppercase(Locale.ROOT)) {
+        "USA" -> "US"
+        "CHN" -> "CN"
+        "GBR" -> "GB"
+        else -> it
+    } }
+    return Locale.forLanguageTag((listOf(language) + subtags).joinToString("-")).toLanguageTag()
 }
+
+fun languageFor(doc:String,options:Options,available:List<String>):String {
+    val system = Locale.getDefault().toLanguageTag()
+    val tag = speechTag(options["language"]?.takeIf { it.isNotBlank() } ?: doc.ifBlank {system})
+    val language = Locale.forLanguageTag(tag).language
+    return available.firstOrNull { it.equals(tag,true) }
+        ?: available.firstOrNull { language == Locale.getDefault().language && it.equals(system,true) }
+        ?: available.firstOrNull { Locale.forLanguageTag(it).language == language }
+        ?: tag
+}
+
 fun speechLanguage(doc:String,p:Options,catalog:Catalog):String {
-    val available=if(p["language"].isNullOrBlank()) catalog.voices.filter {it.local()}.map {it.locale.toLanguageTag()}.distinct().ifEmpty {catalog.languages} else catalog.languages
-    return languageFor(doc,p,available)
+    val local = catalog.voices.filter {it.local()}
+    val tags = local.map {speechTag(it.locale.toLanguageTag())}.distinct()
+    if (!p["language"].isNullOrBlank()) return languageFor(doc,p,catalog.languages.map(::speechTag))
+    val requested = languageFor(doc,p,tags)
+    if (requested in tags || tags.isEmpty()) return requested
+    val preferred = local.find {it.name == catalog.defaultVoice}
+    return preferred?.let {speechTag(it.locale.toLanguageTag())}
+        ?: languageFor("",emptyMap(),tags).takeIf {it in tags} ?: tags.first()
 }
 class Speech(private val app:Folio){
     val catalog=MutableStateFlow(Catalog())
@@ -72,10 +97,14 @@ class Speech(private val app:Folio){
                         override fun onError(id:String?)=result(id,false)
                         override fun onStop(id:String?,interrupted:Boolean)=result(id,false)
                     })
-                    val voices=withContext(Dispatchers.IO){ t.voices.orEmpty().sortedBy { it.name } }
+                    val (voices, preferred) = withContext(Dispatchers.IO) {
+                        val current = t.voice ?: t.defaultVoice
+                        val listed = t.voices.orEmpty() + listOfNotNull(current)
+                        listed.distinctBy {it.name}.sortedBy {it.name} to current
+                    }
                     if(token!=generation) return@launch
                     catalog.value=Catalog(found,pkg.ifBlank { t.defaultEngine.orEmpty() },
-                        voices.map { it.locale.toLanguageTag() }.distinct().sorted(),voices,false,defaultVoice=t.voice?.name.orEmpty())
+                        voices.map { speechTag(it.locale.toLanguageTag()) }.distinct().sorted(),voices,false,defaultVoice=preferred?.name.orEmpty())
                 } catch(e:Exception){
                     if(generation==token) catalog.value=Catalog(engines=found,loading=false,error=e.message)
                 }
@@ -88,13 +117,24 @@ class Speech(private val app:Folio){
         data.error?.let { error(it) }
         val t=engine ?: error("Reload voices")
         val lang=speechLanguage(tag,p,data)
-        check(t.isLanguageAvailable(Locale.forLanguageTag(lang))>=TextToSpeech.LANG_AVAILABLE) { "Install speech data for $lang or select another language." }
         val name=p["voice.${data.engine}.$lang"].orEmpty()
-        val candidates=data.voices.filter { it.locale.toLanguageTag()==lang && it.local() }
-        val voice=candidates.firstOrNull {it.name==name} ?: candidates.firstOrNull {it.name==data.defaultVoice} ?: candidates.firstOrNull()
-            ?: error("No downloaded offline voice for $lang. Install voice data in Android speech settings, then reload voices.")
-        catalog.value=data.copy(warning=if(name.isNotBlank() && voice.name!=name) "Saved voice is unavailable. Using ${voice.name}." else null)
-        check(t.setVoice(voice)==TextToSpeech.SUCCESS) { "Unable to load ${voice.name}" }
+        val candidates=data.voices.filter { speechTag(it.locale.toLanguageTag())==lang && it.local() }
+        val chosen=candidates.firstOrNull {it.name==name} ?: candidates.firstOrNull {it.name==data.defaultVoice} ?: candidates.firstOrNull()
+        if (chosen != null) {
+            // A vendor voice can work by name even when the engine rejects a locale probe.
+            check(t.voice?.name == chosen.name || t.setVoice(chosen) == TextToSpeech.SUCCESS) {
+                "Unable to load ${chosen.name}. Choose another offline voice in Narration."
+            }
+        } else {
+            check(data.voices.isEmpty()) { "No installed offline voice for $lang. Choose a language or another engine in Narration." }
+            val locale = Locale.forLanguageTag(lang)
+            @Suppress("DEPRECATION")
+            val features = t.getFeatures(locale).orEmpty()
+            check(TextToSpeech.Engine.KEY_FEATURE_EMBEDDED_SYNTHESIS in features && t.setLanguage(locale) >= TextToSpeech.LANG_AVAILABLE) {
+                "The engine reports no installed offline voice for $lang. Choose another speech engine in Narration or install its voice data."
+            }
+        }
+        catalog.value=data.copy(warning=if(name.isNotBlank() && chosen!=null && chosen.name!=name) "Saved voice is unavailable. Using ${chosen.name}." else null)
         check(t.setSpeechRate(p.num("speed.$lang",100)/100f)==0 && t.setPitch(p.num("pitch.$lang",100)/100f)==0) { "Engine rejected speed or pitch" }
     }
     suspend fun speak(text:String,pause:Int) {

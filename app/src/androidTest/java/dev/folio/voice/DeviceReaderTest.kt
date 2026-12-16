@@ -68,7 +68,7 @@ class DeviceReaderTest {
         waitFor("Engine did not initialize"){!app.player.speech.catalog.value.loading}
         assertNull(app.player.speech.catalog.value.error)
         assertTrue(app.player.speech.catalog.value.voices.any {it.local()})
-        runBlocking {app.set("language","en-US").join();app.set("speed.en-US",180).join();app.set("end.en-US",0).join()}
+        runBlocking {app.set("language","usa").join();app.set("speed.en-US",180).join();app.set("end.en-US",0).join()}
         instrument.runOnMainSync {app.player.play()}
         waitFor("Real speech did not advance: ${app.player.state.value.error}",45){app.player.state.value.pos>0 || app.player.state.value.done}
         assertNull(app.player.state.value.error)

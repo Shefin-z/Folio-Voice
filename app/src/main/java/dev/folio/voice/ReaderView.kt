@@ -15,6 +15,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
@@ -53,7 +55,7 @@ import androidx.core.content.ContextCompat
         return
     }
     val voices by n.speech.catalog.collectAsStateWithLifecycle()
-    val speed=p.num("speed."+languageFor(book.lang,p,voices.languages),100)
+    val speed=p.num("speed."+speechLanguage(book.lang,p,voices),100)
     val timer by n.timer.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
     var mark by remember { mutableStateOf<Int?>(null) }
@@ -184,19 +186,25 @@ import androidx.core.content.ContextCompat
     val r=reading
     val n=player
     val speed=options.num("speed."+n.lang,100)
-    val state=rememberLazyListState(r.chapters.indexOf(r.chapter).coerceAtLeast(0))
+    val activeStart = r.chapter?.start
+    val activeIndex = r.chapters.indexOfFirst {it.start == activeStart}
+    val state = rememberLazyListState(activeIndex.coerceAtLeast(0))
+    LaunchedEffect(r.book?.id, activeIndex) {
+        if (activeIndex >= 0) state.scrollToItem(activeIndex)
+    }
     Column {
         Hint("Check the chapters to narrate. Unchecked chapters are skipped.",Modifier.padding(horizontal=20.dp,vertical=10.dp))
         LazyColumn(state=state){
-            itemsIndexed(r.chapters){i,c ->
-                val current=c==r.chapter
-                Row(Modifier.fillMaxWidth().background(if(current) colors.primaryContainer else Color.Transparent)
-                    .clickable {n.seek(c.start);nav(Page.Reader)}.padding(12.dp),verticalAlignment=Alignment.CenterVertically){
+            itemsIndexed(r.chapters,key={_,chapter -> chapter.start}){i,c ->
+                val current=c.start==activeStart
+                Row(Modifier.fillMaxWidth().background(if(current) colors.secondaryContainer else Color.Transparent)
+                    .semantics { selected=current }.clickable {n.seek(c.start);nav(Page.Reader)}.padding(12.dp),verticalAlignment=Alignment.CenterVertically){
                     Text((i+1).toString(),Modifier.width(42.dp),textAlign=TextAlign.Center)
                     Column(Modifier.weight(1f)){
+                        if(current) Text("Currently reading",color=colors.onSecondaryContainer,fontWeight=FontWeight.Bold)
                         Text(c.title,fontWeight=FontWeight.SemiBold)
                         val left=if(current) c.size-r.index else c.size
-                        Hint((if(current) "Reading · ${100*r.index/c.size}% · " else "")+"~"+estimate((left*450L/speed.coerceAtLeast(1)).toInt()))
+                        Hint((if(current) "${100*r.index/c.size}% · " else "")+"~"+estimate((left*450L/speed.coerceAtLeast(1)).toInt()))
                     }
                     Checkbox(!c.excluded,{n.include(c,it)})
                 }

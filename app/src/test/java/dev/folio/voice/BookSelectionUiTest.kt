@@ -42,6 +42,19 @@ class BookSelectionUiTest {
         ui.waitUntil(10000){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10));a.app.player.state.value.book?.id==ids[0]}
         assertEquals(1,a.app.player.state.value.pos)
     }
+    @Test fun contentsMarksTheChapterAtTheReadingPosition(){
+        val a=ui.activity
+        ui.onNodeWithText("Try a story").performClick()
+        ui.waitUntil(10000){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10));a.app.player.state.value.chapters.size>1}
+        val chapters=a.app.player.state.value.chapters
+        ui.runOnUiThread {a.nav(Page.Contents)}
+        ui.onNode(hasText(chapters.first().title) and hasText("Currently reading")).assertIsSelected()
+        ui.onNodeWithText(chapters[1].title).performClick()
+        ui.waitUntil(10000){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10));a.app.player.state.value.chapter?.start==chapters[1].start}
+        ui.runOnUiThread {a.nav(Page.Contents)}
+        ui.onNode(hasText(chapters[1].title) and hasText("Currently reading")).assertIsSelected()
+        ui.onNodeWithText(chapters.first().title).assertIsNotSelected()
+    }
     @Test fun folderImportOnlyImportsCheckedBooks(){
         val a=ui.activity
         val first=Uri.parse("content://folio-test/First-folder-book.txt")

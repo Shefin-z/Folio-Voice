@@ -92,6 +92,21 @@ class PlaybackTest {
         assertEquals("en-US",speechLanguage("en",emptyMap(),c))
         assertEquals("en-AU",speechLanguage("en",mapOf("language" to "en-AU"),c))
     }
+    @Test fun vendorVoiceAndSavedUsaLanguageWorkWithoutLocaleProbe(){
+        val app=RuntimeEnvironment.getApplication() as Folio
+        val n=app.player
+        val vendor=Voice("English female",Locale.forLanguageTag("usa"),Voice.QUALITY_NORMAL,Voice.LATENCY_NORMAL,false,emptySet())
+        ShadowTextToSpeech.addVoice(vendor)
+        until {ShadowTextToSpeech.getLastTextToSpeechInstance()!=null}
+        val t=ShadowTextToSpeech.getLastTextToSpeechInstance()
+        val engine=Shadows.shadowOf(t) as EngineDouble
+        engine.onInitListener.onInit(0)
+        until {!n.speech.catalog.value.loading}
+        assertEquals("en-US",speechLanguage("en",emptyMap(),n.speech.catalog.value))
+        assertEquals("en-US",speechTag("eng_USA"))
+        runBlocking {n.speech.configure("en",mapOf("language" to "usa"))}
+        assertEquals(vendor.name, engine.currentVoice.name)
+    }
     @Test fun unresponsiveEngineReportsAnActionableError(){
         val app=RuntimeEnvironment.getApplication() as Folio
         val n=app.player

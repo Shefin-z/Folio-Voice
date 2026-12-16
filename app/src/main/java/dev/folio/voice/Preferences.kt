@@ -100,7 +100,7 @@ import kotlin.math.roundToInt
     val info by n.speech.catalog.collectAsStateWithLifecycle()
     val tag=speechLanguage(reading.book?.lang.orEmpty(),p,info)
     val key="voice.${info.engine}.$tag"
-    val voices=info.voices.filter { it.locale.toLanguageTag()==tag && it.local() }
+    val voices=info.voices.filter { speechTag(it.locale.toLanguageTag())==tag && it.local() }
     fun change(name:String,value:String){ task { app.set(name,value).join();app.options.first {it[name]==value};n.refresh() } }
     var example by rememberSaveable { mutableStateOf(n.state.value.let { it.lines.getOrNull(it.index) }?.take(240) ?: "A quiet evening is a good time for a story.") }
     Panel {
@@ -109,7 +109,7 @@ import kotlin.math.roundToInt
         if(info.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         info.error?.let {Text(it,color=colors.error)}
         info.warning?.let {Hint(it)}
-        Choose("Language",p["language"].orEmpty(),mapOf("" to "Automatic · $tag")+info.languages.associateWith {Locale.forLanguageTag(it).displayName+" ($it)"}){change("language",it)}
+        Choose("Language",p["language"]?.takeIf {it.isNotBlank()}?.let(::speechTag).orEmpty(),mapOf("" to "Automatic · $tag")+info.languages.associateWith {Locale.forLanguageTag(it).displayName+" ($it)"}){change("language",it)}
         Choose("Offline voice",p[key].orEmpty(),mapOf("" to (voices.find {it.name==info.defaultVoice}?.let {"Automatic · ${it.name}"} ?: voices.firstOrNull()?.let {"Automatic · ${it.name}"} ?: "No offline voice"))+voices.associate {it.name to it.name}){change(key,it)}
         if(!info.loading && (voices.isEmpty() || (!p[key].isNullOrEmpty() && voices.none {it.name==p[key]}))) Hint("Install a voice for $tag and reload. Only voices reported as local by the engine are used.")
         Label("Delivery · $tag")
