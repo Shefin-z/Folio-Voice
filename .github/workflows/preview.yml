@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   browser-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -25,3 +25,4 @@ jobs:
           name: preview-tests-and-screens
           path: .tools/prototype-tests/
           retention-days: 30
+          include-hidden-files: true
