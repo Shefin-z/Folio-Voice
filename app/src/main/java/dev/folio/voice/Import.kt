@@ -176,13 +176,16 @@ class Importer(val app:Folio){
                 check(stage.mkdirs()) { "Unable to prepare book storage" }
                 val chapters=mutableListOf<Chapter>()
                 var count=0
-                val excluded=if(old==null) emptySet() else app.dao.chaptersAll().filter { it.book==id && it.excluded }.map {it.start}.toSet()
+                val previous=if(old==null) emptyMap() else app.dao.chaptersAll().filter {it.book==id}.associateBy {it.start}
+                val excluded=previous.values.filter {it.excluded}.map {it.start}.toSet()
                 fun savePart(metadata:Manuscript,part:Part){
                     val lines=sentences(part.text,metadata.lang)
                     if(lines.isEmpty() && ext!="pdf") return
                     val output=lines.ifEmpty { listOf(" ") }
                     stage.resolve("$count.txt").bufferedWriter().use { w -> output.forEach { w.appendLine(it) } }
-                    chapters.add(Chapter(id,count,part.title.ifBlank { metadata.title.ifBlank {title.substringBeforeLast('.')} },output.size,part.page,count in excluded))
+                    val read=if(old!=null && old.readCount<0) legacyChapterRead(old,count,output.size,count in excluded)
+                        else (previous[count]?.readCount ?: 0).coerceIn(0,output.size)
+                    chapters.add(Chapter(id,count,part.title.ifBlank { metadata.title.ifBlank {title.substringBeforeLast('.')} },output.size,part.page,count in excluded,read))
                     count+=output.size
                     status.value="Importing $title · ${chapters.size} sections"
                 }
@@ -206,7 +209,7 @@ class Importer(val app:Folio){
                     app.dao.clearChapters(id)
                     app.dao.save(chapters)
                     app.dao.save(Book(id,label,book.author.take(512),book.lang.replace('_','-'),ext,System.currentTimeMillis(),count,
-                        old?.opened ?: 0,old?.pos?.coerceIn(0,count-1) ?: 0,old?.finished ?: false))
+                        old?.opened ?: 0,old?.pos?.coerceIn(0,count-1) ?: 0,old?.finished ?: false,chapters.sumOf {it.readCount}))
                 }
                 id
             } finally {file.delete(); status.value=""}

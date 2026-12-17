@@ -33,6 +33,15 @@ import kotlinx.coroutines.flow.*
 import java.util.Locale
 
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -45,68 +54,51 @@ import androidx.core.content.ContextCompat
     val r=reading
     val p=options
     val book=r.book
-    val c=r.chapter
+    val chapter=r.chapter
     if(r.loading){
-        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){CircularProgressIndicator();Text("Opening book…",Modifier.padding(16.dp))}}
+        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
+            Column(horizontalAlignment=Alignment.CenterHorizontally){
+                CircularProgressIndicator()
+                Text("Opening book…",Modifier.padding(16.dp))
+            }
+        }
         return
     }
-    if(book==null || c==null){
+    if(book==null || chapter==null){
         Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){TextButton({nav(Page.Library)}){Text("Open library")}}
         return
     }
-    val voices by n.speech.catalog.collectAsStateWithLifecycle()
-    val speed=p.num("speed."+speechLanguage(book.lang,p,voices),100)
-    val chapterSeconds = remember(r.pos,r.done,r.lines,r.chapters,speed) { r.seconds(speed,false) }
-    val bookSeconds = remember(r.pos,r.done,r.lines,r.chapters,speed) { r.seconds(speed,true) }
-    val timer by n.timer.collectAsStateWithLifecycle()
-    var menu by remember { mutableStateOf(false) }
-    var mark by remember { mutableStateOf<Int?>(null) }
-    var selected by remember { mutableStateOf<Int?>(null) }
-    var layout by rememberSaveable(book.id){mutableStateOf(false)}
-    val notify=rememberLauncherForActivityResult(RequestPermission()){}
-    var asked by rememberSaveable { mutableStateOf(false) }
+    var mark by remember {mutableStateOf<Int?>(null)}
+    var selected by remember {mutableStateOf<Int?>(null)}
     val sepia=p.on("sepia")
-    val bg=if(sepia) Color(0xfff7e8ca) else colors.surface
-    val ink=if(sepia) Color(0xff3c3024) else colors.onSurface
-    var previous by remember(book.id) { mutableIntStateOf(c.start) }
-    LaunchedEffect(c.start){
-        if(previous!=c.start && p.on("flip")){
-            runCatching { MediaPlayer.create(this@ReaderView,R.raw.page)?.apply { setOnCompletionListener { it.release() }; start() } }
-        }
-        previous=c.start
-    }
-    Column(Modifier.fillMaxSize()){
-        Row(Modifier.fillMaxWidth().background(colors.primaryContainer).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
-            Action(Icons.AutoMirrored.Filled.ArrowBack,"Library"){nav(Page.Library)}
-            Text(book.title,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold)
-            Action(icons.BookmarkAdd,"Add bookmark"){mark=r.pos}
-            Action(icons.TextFields,"Reading style"){nav(Page.Appearance)}
-            Box{
-                Action(icons.MoreVert,"More"){menu=true}
-                DropdownMenu(menu,{menu=false}){
-                    if(c.page>=0) DropdownMenuItem({Text(if(layout) "Text reflow" else "Original PDF")},{menu=false;layout=!layout})
-                    listOf(Page.Marks,Page.Rules,Page.Learn,Page.Audio,Page.Settings).forEach { page ->
-                        DropdownMenuItem({Text(page.label)},{menu=false;nav(page)})
-                    }
-                    DropdownMenuItem({Text("Stop playback")},{menu=false;n.stop()})
-                }
+    val bg=if(sepia) Color(0xfff4e7d0) else colors.surface
+    val ink=if(sepia) Color(0xff3e3127) else colors.onSurface
+    val highlight=if(sepia) Color(0xffd7c1e2) else colors.secondaryContainer
+    val chapterIndex=remember(r.chapters,chapter.start){r.chapters.binarySearchBy(chapter.start){it.start}}
+    val canPrevious=remember(r.chapters,chapter.start){r.chapters.any {!it.excluded && it.start<chapter.start}}
+    val canNext=remember(r.chapters,chapter.start){r.chapters.any {!it.excluded && it.start>chapter.start}}
+    Column(Modifier.fillMaxSize().background(bg)){
+        Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+            IconButton({n.chapter(-1)},enabled=canPrevious,modifier=Modifier.size(34.dp)){
+                Icon(icons.FirstPage,"Previous chapter",Modifier.size(19.dp))
+            }
+            Text("${chapterIndex+1}. ${chapter.title}",Modifier.weight(1f).clickable {nav(Page.Contents)}.padding(vertical=8.dp),
+                color=colors.primary,maxLines=1,textAlign=TextAlign.Center,overflow=TextOverflow.Ellipsis,fontSize=12.sp)
+            IconButton({n.chapter(1)},enabled=canNext,modifier=Modifier.size(34.dp)){
+                Icon(icons.LastPage,"Next chapter",Modifier.size(19.dp))
             }
         }
-        ReadingTabs()
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-            Action(icons.FirstPage,"Previous chapter",r.chapters.any { !it.excluded && it.start<c.start }){n.chapter(-1)}
-            Text(c.title,Modifier.weight(1f).clickable { nav(Page.Contents) }.padding(vertical=10.dp),color=colors.primary,maxLines=1,textAlign=TextAlign.Center,overflow=TextOverflow.Ellipsis)
-            Action(icons.LastPage,"Next chapter",r.chapters.any { !it.excluded && it.start>c.start }){n.chapter(1)}
-        }
-        Box(Modifier.fillMaxWidth().weight(1f).background(bg),contentAlignment=Alignment.TopCenter){
-            if(layout && c.page>=0) {
-                val image by produceState<ImageBitmap?>(null,book.id,c.page){
-                    value=withContext(Dispatchers.IO){ runCatching {pageBitmap(app.directory(book.id).resolve("page.pdf"),c.page).asImageBitmap()}.getOrNull() }
+        HorizontalDivider(color=colors.surfaceVariant)
+        if(r.waiting) TextButton(n::proceed,Modifier.fillMaxWidth()){Text("Your turn · Continue")}
+        Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.TopCenter){
+            if(originalPdf && chapter.page>=0){
+                val image by produceState<ImageBitmap?>(null,book.id,chapter.page){
+                    value=withContext(Dispatchers.IO){runCatching {pageBitmap(app.directory(book.id).resolve("page.pdf"),chapter.page).asImageBitmap()}.getOrNull()}
                 }
-                var zoom by remember(c.page){mutableFloatStateOf(1f)}
-                var offset by remember(c.page){mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)}
+                var zoom by remember(chapter.page){mutableFloatStateOf(1f)}
+                var offset by remember(chapter.page){mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)}
                 image?.let {
-                    Image(it,c.title,Modifier.fillMaxSize().clip(RectangleShape).pointerInput(c.page){
+                    Image(it,chapter.title,Modifier.fillMaxSize().clip(RectangleShape).pointerInput(chapter.page){
                         detectTransformGestures { _,pan,z,_ ->
                             zoom=(zoom*z).coerceIn(1f,4f)
                             val x=size.width*(zoom-1)/2
@@ -115,102 +107,175 @@ import androidx.core.content.ContextCompat
                         }
                     }.graphicsLayer(scaleX=zoom,scaleY=zoom,translationX=offset.x,translationY=offset.y))
                 }
-            } else key(book.id,c.start){
-                val list=rememberLazyListState(r.index)
-                val haptic=LocalHapticFeedback.current
-                LaunchedEffect(r.pos,p.on("scroll",true)){
-                    if(p.on("scroll",true)){
-                        val view=list.layoutInfo
-                        val item=view.visibleItemsInfo.find { it.index==r.index }
-                        if(item==null || item.offset+item.size>view.viewportEndOffset-30 || item.offset<0)
-                            list.animateScrollToItem(r.index,-view.viewportEndOffset/5)
-                    }
+            } else key(book.id,chapter.start){
+                val paragraphs=remember(r.lines){r.lines.chunked(3)}
+                val list=rememberLazyListState((r.index/3+1).coerceAtMost(paragraphs.size))
+                val follow=p.on("scroll",true)
+                val font=p.num("font",17)
+                val fontFamily=if(p.on("sans",true)) FontFamily.SansSerif else FontFamily.Serif
+                val spacing=p.num("line",145)
+                val paragraphGap=p.num("gap",14)
+                LaunchedEffect(r.index/3,follow){
+                    val item=r.index/3+1
+                    if(follow && list.layoutInfo.visibleItemsInfo.none {it.index==item})
+                        list.scrollToItem(item)
                 }
-                LazyColumn(Modifier.widthIn(max=760.dp).fillMaxSize(),state=list,contentPadding=PaddingValues(horizontal=15.dp,vertical=18.dp)){
-                    itemsIndexed(r.lines){i,s ->
-                        val pos=i+c.start
-                        val active=p.on("highlight",true) && pos==r.pos
-                        val font=p.num("font",20)
-                        val color by animateColorAsState(if(active) colors.secondaryContainer else Color.Transparent,label="Highlight")
-                        Text(s.ifBlank { "No text detected on this page. Open the original PDF from the menu." },
-                            Modifier.fillMaxWidth().padding(vertical=(p.num("gap",8)/2).dp).clip(RoundedCornerShape(12.dp))
-                                .background(color).combinedClickable(onClick={n.seek(pos)},onLongClick={ haptic.performHapticFeedback(HapticFeedbackType.LongPress);selected=pos },
-                                    onLongClickLabel="Read or bookmark").padding(horizontal=10.dp,vertical=4.dp),
-                            fontFamily=if(p.on("sans")) FontFamily.SansSerif else FontFamily.Serif,fontSize=font.sp,
-                            lineHeight=(font*p.num("line",150)/100f).sp,color=if(active) colors.onSecondaryContainer else ink)
-                    }
-                    if(c.start+c.size<book.count) item { TextButton({n.chapter(1)}){Text("Next chapter")} }
-                }
-            }
-        }
-        Surface(tonalElevation=3.dp,shadowElevation=8.dp,shape=RoundedCornerShape(topStart=26.dp,topEnd=26.dp)){
-            Column(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                if(r.waiting) TextButton(n::proceed){Text("Your turn  ·  Continue")}
-                else if(p.on("learn") && r.playing) Hint("Repetition ${r.turn} of ${p.num("reps",2)}")
-                LinearProgressIndicator(progress={r.progress},modifier=Modifier.fillMaxWidth().padding(top=6.dp))
-                Row(Modifier.fillMaxWidth().padding(top=5.dp),horizontalArrangement=Arrangement.SpaceBetween){
-                    Text(if(r.done) "Finished" else "${(r.progress*100).toInt()}%  ·  ~${estimate(bookSeconds)} left",fontSize=12.sp)
-                    Text("${r.index+1} / ${c.size}  ·  ~${estimate(chapterSeconds)}",fontSize=12.sp)
-                }
-                Row(Modifier.fillMaxWidth().padding(top=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceEvenly){
-                    Action(icons.SkipPrevious,"Previous sentence"){n.step(-1)}
-                    Action(icons.Replay30,"Rewind 30 seconds"){n.skip(-1)}
-                    FloatingActionButton(onClick={
-                        if(!asked && Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(this@ReaderView,android.Manifest.permission.POST_NOTIFICATIONS)!=0){
-                            asked=true; notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                LazyColumn(Modifier.widthIn(max=760.dp).fillMaxSize(),state=list,
+                    contentPadding=PaddingValues(start=15.dp,end=15.dp,top=20.dp,bottom=88.dp)){
+                    item {
+                        if(r.lines.firstOrNull()?.trim()!=chapter.title.trim()){
+                            Text(chapter.title,Modifier.padding(bottom=18.dp),fontSize=20.sp,fontWeight=FontWeight.SemiBold,color=ink)
                         }
-                        n.toggle()
-                    },shape=CircleShape,containerColor=Color(0xffc62828),contentColor=Color.White,modifier=Modifier.size(64.dp)){
-                        Icon(if(r.playing) icons.Pause else icons.PlayArrow,if(r.playing) "Pause" else "Play",Modifier.size(36.dp))
                     }
-                    Action(icons.Forward30,"Forward 30 seconds"){n.skip(1)}
-                    Action(icons.SkipNext,"Next sentence"){n.step(1)}
-                }
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
-                    TextButton({nav(Page.Contents)}){Icon(Icons.AutoMirrored.Filled.List,null);Text(" Chapters",fontSize=12.sp)}
-                    TextButton({nav(Page.Voice)}){Icon(icons.GraphicEq,null);Text(" ${speed/100f}×",fontSize=12.sp)}
-                    TextButton({nav(Page.Sleep)}){Icon(icons.Bedtime,null);Text(if(timer>0) " "+clock(timer) else " Sleep",fontSize=12.sp)}
+                    itemsIndexed(paragraphs,key={i,_->i}){i,lines ->
+                        val start=chapter.start+i*3
+                        ReadingParagraph(lines,start,r.pos,highlight,ink,p.on("highlight",true),
+                            follow,font,fontFamily,spacing,paragraphGap,
+                            onSelect={n.seek(it)},onLongPress={selected=it})
+                    }
+                    if(canNext) item {TextButton({n.chapter(1)}){Text("Next chapter →")}}
                 }
             }
         }
     }
-    selected?.let { pos ->
-        AlertDialog({selected=null},title={Text("Sentence ${pos+1}")},confirmButton={TextButton({selected=null;n.seek(pos,true)}){Text("Read from here")}},
+    selected?.let {pos ->
+        AlertDialog({selected=null},title={Text("Reading position")},
+            confirmButton={TextButton({selected=null;n.seek(pos,true)}){Text("Read from here")}},
             dismissButton={TextButton({mark=pos;selected=null}){Text("Bookmark")}})
     }
-    mark?.let { pos ->
+    mark?.let {pos ->
         InputDialog("New bookmark","Sentence ${pos+1}","Save",{mark=null}){
             task {app.dao.save(Mark(book=book.id,pos=pos,note=it))};mark=null
         }
     }
 }
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable private fun ReadingParagraph(
+    lines:List<String>,start:Int,position:Int,highlight:Color,ink:Color,showHighlight:Boolean,
+    follow:Boolean,font:Int,family:FontFamily,spacing:Int,gap:Int,onSelect:(Int)->Unit,onLongPress:(Int)->Unit
+){
+    val displayed=remember(lines){lines.map {it.ifBlank {"No text detected on this page. Open the original PDF from the menu."}}}
+    val starts=remember(displayed){
+        var offset=0
+        displayed.map {line -> offset.also {offset+=line.length+1}}
+    }
+    val selected=position-start
+    val text=remember(displayed,selected,showHighlight,highlight){
+        buildAnnotatedString {
+            displayed.forEachIndexed {i,line ->
+                if(i>0) append(" ")
+                if(showHighlight && i==selected) withStyle(SpanStyle(background=highlight)){append(line)}
+                else append(line)
+            }
+        }
+    }
+    var layout by remember {mutableStateOf<TextLayoutResult?>(null)}
+    val relocation=remember {BringIntoViewRequester()}
+    val haptic=LocalHapticFeedback.current
+    val select by rememberUpdatedState(onSelect)
+    val longPress by rememberUpdatedState(onLongPress)
+    LaunchedEffect(selected,follow,layout){
+        val result=layout
+        if(follow && selected in displayed.indices && result!=null && result.layoutInput.text.text==text.text){
+            val first=starts[selected]
+            val last=first+displayed[selected].length
+            val bounds=result.getPathForRange(first,last).getBounds()
+            relocation.bringIntoView(bounds)
+        }
+    }
+    Text(text,
+        Modifier.fillMaxWidth().padding(bottom=gap.dp).bringIntoViewRequester(relocation)
+            .pointerInput(start,displayed){
+                fun sentenceAt(tap:androidx.compose.ui.geometry.Offset):Int? {
+                    val result=layout ?: return null
+                    val offset=result.getOffsetForPosition(tap)
+                    return start+starts.indexOfLast {it<=offset}.coerceAtLeast(0)
+                }
+                detectTapGestures(
+                    onTap={tap -> sentenceAt(tap)?.let(select)},
+                    onLongPress={tap -> sentenceAt(tap)?.let {haptic.performHapticFeedback(HapticFeedbackType.LongPress);longPress(it)}}
+                )
+            }
+            .semantics {
+                customActions=displayed.indices.map {i ->
+                    CustomAccessibilityAction("Read sentence ${start+i+1}"){select(start+i);true}
+                }
+            },
+        fontFamily=family,fontSize=font.sp,lineHeight=(font*spacing/100f).sp,color=ink,
+        onTextLayout={layout=it})
+}
+
+@Composable fun MainActivity.BookCoverView(){
+    val r=reading
+    val b=r.book ?: return
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start=24.dp,end=24.dp,top=28.dp,bottom=88.dp),
+        horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Cover(b,230,fit=true)
+        Text(b.title,fontFamily=FontFamily.Serif,fontWeight=FontWeight.SemiBold,fontSize=23.sp,textAlign=TextAlign.Center)
+        if(b.author.isNotBlank()) Hint(b.author)
+        Hint("${r.chapters.size} chapters · ${(r.progress*100).toInt()}% complete")
+        LinearProgressIndicator(progress={r.progress},modifier=Modifier.fillMaxWidth(.8f))
+        Button({nav(Page.Reader)},shape=RoundedCornerShape(9.dp)){Text("Continue reading");Spacer(Modifier.width(8.dp));Icon(Icons.AutoMirrored.Filled.ArrowForward,null,Modifier.size(18.dp))}
+    }
+}
+
 @Composable fun MainActivity.Contents(){
     val r=reading
     val n=player
-    val speed=options.num("speed."+n.lang,100)
-    val activeStart = r.chapter?.start
-    val activeIndex = r.chapters.indexOfFirst {it.start == activeStart}
-    val state = rememberLazyListState(activeIndex.coerceAtLeast(0))
-    LaunchedEffect(r.book?.id, activeIndex) {
-        if (activeIndex >= 0) state.scrollToItem(activeIndex)
+    val book=r.book ?: return
+    val activeIndex=r.chapters.binarySearchBy(r.chapter?.start ?: -1){it.start}
+    val activeStart=r.chapter?.start
+    val completed=remember(r.chapters,r.activeRead,activeStart){
+        r.chapters.count {c -> (if(c.start==activeStart) maxOf(c.readCount,r.activeRead) else c.readCount)==c.size}
     }
-    Column {
-        Hint("Check the chapters to narrate. Unchecked chapters are skipped.",Modifier.padding(horizontal=20.dp,vertical=10.dp))
-        LazyColumn(state=state){
-            itemsIndexed(r.chapters,key={_,chapter -> chapter.start}){i,c ->
-                val current=c.start==activeStart
-                Row(Modifier.fillMaxWidth().background(if(current) colors.secondaryContainer else Color.Transparent)
-                    .semantics { selected=current }.clickable {n.seek(c.start);nav(Page.Reader)}.padding(12.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text((i+1).toString(),Modifier.width(42.dp),textAlign=TextAlign.Center)
-                    Column(Modifier.weight(1f)){
-                        if(current) Text("Currently reading",color=colors.onSecondaryContainer,fontWeight=FontWeight.Bold)
-                        Text(c.title,fontWeight=FontWeight.SemiBold)
-                        val left=if(current) c.size-r.index else c.size
-                        Hint((if(current) "${100*r.index/c.size}% · " else "")+"~"+estimate((left*450L/speed.coerceAtLeast(1)).toInt()))
-                    }
-                    Checkbox(!c.excluded,{n.include(c,it)})
+    val state=rememberLazyListState((activeIndex+1).coerceAtLeast(0).let {if(it<=3) 0 else it})
+    LaunchedEffect(book.id,activeIndex){
+        if(activeIndex>=0){
+            val target=activeIndex+1
+            if(target<=3) {
+                if(state.layoutInfo.visibleItemsInfo.none {it.index==target})state.scrollToItem(0)
+            } else if(state.layoutInfo.visibleItemsInfo.none {it.index==target}) state.scrollToItem(target)
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal=15.dp),state=state,contentPadding=PaddingValues(top=16.dp,bottom=90.dp)){
+        item {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+                Cover(book,58)
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(7.dp)){
+                    Text(book.title,fontWeight=FontWeight.SemiBold,fontSize=16.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
+                    if(book.author.isNotBlank()) Text(book.author,color=colors.onSurfaceVariant,fontSize=12.sp)
+                    Text("${(r.progress*100).toInt()}% of book read · $completed of ${r.chapters.size} chapters complete",
+                        color=colors.primary,fontSize=11.sp,lineHeight=15.sp)
+                    LinearProgressIndicator(progress={r.progress},modifier=Modifier.fillMaxWidth().height(3.dp))
                 }
             }
+            Row(Modifier.fillMaxWidth().padding(top=20.dp,bottom=10.dp),horizontalArrangement=Arrangement.SpaceBetween){
+                Text("Chapters",fontSize=11.sp,color=colors.onSurfaceVariant)
+                Text("Include in audio",fontSize=11.sp,color=colors.onSurfaceVariant)
+            }
+            HorizontalDivider(color=colors.surfaceVariant)
+        }
+        itemsIndexed(r.chapters,key={_,chapter -> chapter.start}){i,c ->
+            val current=c.start==r.chapter?.start
+            val count=r.readCount(c)
+            val pct=(100L*count/c.size.coerceAtLeast(1)).toInt()
+            Row(Modifier.fillMaxWidth().padding(vertical=3.dp).clip(RoundedCornerShape(8.dp))
+                .background(if(current) colors.secondaryContainer else Color.Transparent)
+                .semantics {selected=current}.clickable {n.seek(c.start);nav(Page.Reader)}
+                .padding(start=7.dp,end=5.dp,top=11.dp,bottom=11.dp),verticalAlignment=Alignment.CenterVertically){
+                Text((i+1).toString().padStart(2,'0'),Modifier.width(31.dp),fontSize=12.sp,color=colors.onSurfaceVariant)
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                    if(current) Text("Currently reading",color=colors.primary,fontWeight=FontWeight.SemiBold,fontSize=11.sp)
+                    Text(c.title,fontWeight=FontWeight.SemiBold,fontSize=14.sp,lineHeight=19.sp)
+                    Text("$pct% read"+if(count==c.size) " · Completed" else "",fontSize=11.sp,color=colors.onSurfaceVariant)
+                    LinearProgressIndicator(progress={count.toFloat()/c.size.coerceAtLeast(1)},
+                        modifier=Modifier.fillMaxWidth().height(3.dp),
+                        trackColor=if(current) Color.White.copy(alpha=.16f) else colors.surfaceVariant)
+                }
+                Checkbox(!c.excluded,{n.include(c,it)})
+            }
+            if(!current) HorizontalDivider(color=colors.surfaceVariant)
         }
     }
 }

@@ -7,6 +7,8 @@ import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
@@ -18,6 +20,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -36,9 +41,11 @@ import android.os.Bundle
 import android.widget.Toast
 
 enum class Page(val label:String) {
-    Library("Library"),Reader("Reader"),Contents("Contents"),Voice("Narration"),Rules("Pronunciation"),
+    Library("Library"),Cover("Cover"),Reader("Reader"),Contents("Contents"),Voice("Narration"),Rules("Pronunciation"),
     Marks("Bookmarks"),Sleep("Sleep timer"),Settings("Settings"),Learn("Learn mode"),Appearance("Reading style"),Audio("Equalizer")
 }
+val readingPages=listOf(Page.Cover,Page.Contents,Page.Reader,Page.Sleep,Page.Learn)
+
 class MainActivity:ComponentActivity(){
     val app get()=application as Folio
     var screen by mutableStateOf(Page.Library)
@@ -46,10 +53,14 @@ class MainActivity:ComponentActivity(){
     var importChoices by mutableStateOf<List<Pair<Uri,String>>>(emptyList())
     var importError by mutableStateOf<String?>(null)
     var importing by mutableStateOf(false)
+    var originalPdf by mutableStateOf(false)
     fun nav(to:Page){
         if(screen==to) return
         if(to==Page.Library) stack.clear()
-        else if(to==Page.Reader){stack.clear(); stack.add(Page.Library)}
+        else if(to==Page.Reader || (to in readingPages && app.player.state.value.book!=null)){
+            stack.clear()
+            stack.add(Page.Library)
+        }
         else stack.add(screen)
         screen=to
     }
@@ -63,6 +74,7 @@ class MainActivity:ComponentActivity(){
     }
     fun open(id:String,at:Int?=null,play:Boolean=false) {
         if(!app.directory(id).resolve("0.txt").exists()){message("Add the original file again to reconnect this book."); return}
+        if(app.player.state.value.book?.id!=id) originalPdf=false
         app.player.open(id,play,at)
         nav(Page.Reader)
     }
@@ -126,14 +138,18 @@ class MainActivity:ComponentActivity(){
         super.onSaveInstanceState(outState)
     }
 }
-val Light=lightColorScheme(primary=Color(0xff165d50),onPrimary=Color.White,primaryContainer=Color(0xffc5eddd),
-    onPrimaryContainer=Color(0xff103f35),background=Color(0xfffaf9f4),surface=Color(0xfffaf9f4),
-    onSurface=Color(0xff202f2a),surfaceVariant=Color(0xffeaece4),onSurfaceVariant=Color(0xff52635c),
-    surfaceContainer=Color(0xfff0f1ea),secondaryContainer=Color(0xfff9dfbb),onSecondaryContainer=Color(0xff58381a))
-val Dark=darkColorScheme(primary=Color(0xffb8ceff),onPrimary=Color(0xff102b52),primaryContainer=Color(0xff2f4874),
-    onPrimaryContainer=Color(0xffe5edff),background=Color(0xff101114),surface=Color(0xff101114),
-    surfaceContainer=Color(0xff22252c),surfaceVariant=Color(0xff30343e),onSurfaceVariant=Color(0xffc3c8d3),
-    secondaryContainer=Color(0xff5b4168),onSecondaryContainer=Color(0xffffe8ff))
+val Light=lightColorScheme(
+    primary=Color(0xff236d62),onPrimary=Color.White,primaryContainer=Color(0xffe8edf2),
+    onPrimaryContainer=Color(0xff212933),background=Color(0xfff6f7f8),surface=Color(0xfffafbfc),
+    onSurface=Color(0xff27313b),surfaceVariant=Color(0xffd9e0e5),onSurfaceVariant=Color(0xff626e7a),
+    surfaceContainer=Color.White,secondaryContainer=Color(0xffded4ee),onSecondaryContainer=Color(0xff27313b),
+    tertiaryContainer=Color(0xffe0eeeb),onTertiaryContainer=Color(0xff236d62),outline=Color(0xffd9e0e5))
+val Dark=darkColorScheme(
+    primary=Color(0xff91d5c8),onPrimary=Color(0xff183c38),primaryContainer=Color(0xff252f3b),
+    onPrimaryContainer=Color(0xffedf0f2),background=Color(0xff171b21),surface=Color(0xff171b21),
+    onSurface=Color(0xffe6e9ed),surfaceVariant=Color(0xff353e48),onSurfaceVariant=Color(0xffa2adba),
+    surfaceContainer=Color(0xff212831),secondaryContainer=Color(0xff514363),onSecondaryContainer=Color(0xffedf0f2),
+    tertiaryContainer=Color(0xff263e40),onTertiaryContainer=Color(0xff91d5c8),outline=Color(0xff353e48))
 val activity @Composable get()=LocalActivity.current as MainActivity
 val colors @Composable get()=MaterialTheme.colorScheme
 val icons get()=Icons.Default
@@ -159,34 +175,64 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
     MaterialTheme(colorScheme=if(dark) Dark else Light){
         val r=reading
         val progress by app.importer.status.collectAsStateWithLifecycle()
+        var lastChapter by remember {mutableStateOf<Pair<String,Int>?>(null)}
+        LaunchedEffect(r.book?.id,r.chapter?.start){
+            val next=r.book?.id?.let {id -> r.chapter?.start?.let {id to it}}
+            if(next!=null && lastChapter?.first==next.first && lastChapter!=next && p.on("flip")){
+                runCatching {android.media.MediaPlayer.create(this@Home,R.raw.page)?.apply {setOnCompletionListener {it.release()};start()}}
+            }
+            lastChapter=next
+        }
+        val inReader=r.book!=null && screen in readingPages
+        val folder=rememberLauncherForActivityResult(OpenDocumentTree()){it?.let(::scanFolder)}
         BackHandler(screen!=Page.Library){back()}
         Surface(Modifier.fillMaxSize()){
             Column(Modifier.safeDrawingPadding().imePadding()){
-                if(screen!=Page.Reader) Row(Modifier.fillMaxWidth().background(colors.primaryContainer).padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
-                    if(screen==Page.Library){
-                        Icon(icons.GraphicEq,null,Modifier.padding(start=10.dp),tint=colors.primary)
-                        Text("Folio Voice",Modifier.weight(1f).padding(start=7.dp),fontWeight=FontWeight.Bold,fontSize=19.sp,letterSpacing=(-0.5).sp)
-                        Action(icons.RecordVoiceOver,"Narration"){nav(Page.Voice)}
-                        Action(icons.Bookmarks,"Bookmarks"){nav(Page.Marks)}
-                        Action(icons.Settings,"Settings"){nav(Page.Settings)}
-                    } else {
-                        Action(Icons.AutoMirrored.Filled.ArrowBack,"Back"){back()}
-                        Text(screen.label,fontSize=23.sp,fontWeight=FontWeight.SemiBold)
+                when {
+                    inReader -> {ReadingToolbar();ReadingTabs()}
+                    screen!=Page.Reader -> Row(
+                        Modifier.fillMaxWidth().height(54.dp).background(colors.primaryContainer).padding(horizontal=8.dp),
+                        verticalAlignment=Alignment.CenterVertically
+                    ){
+                        if(screen==Page.Library){
+                            Icon(icons.GraphicEq,null,tint=colors.primary,modifier=Modifier.padding(start=6.dp))
+                            Text("Library",Modifier.weight(1f).padding(start=8.dp),fontWeight=FontWeight.SemiBold,fontSize=18.sp)
+                            Action(icons.FolderOpen,"Scan a folder"){folder.launch(null)}
+                            Action(icons.RecordVoiceOver,"Narration"){nav(Page.Voice)}
+                            Action(icons.Settings,"Settings"){nav(Page.Settings)}
+                        } else {
+                            Action(Icons.AutoMirrored.Filled.ArrowBack,"Back"){back()}
+                            Text(screen.label,Modifier.weight(1f),fontSize=18.sp,fontWeight=FontWeight.SemiBold)
+                            Action(icons.LibraryBooks,"Library"){nav(Page.Library)}
+                        }
                     }
                 }
                 if(progress.isNotBlank() || importing){
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                     Hint(progress.ifBlank {"Preparing import…"},Modifier.padding(12.dp))
                 }
-                if(r.book!=null && screen in listOf(Page.Contents,Page.Sleep,Page.Learn)) ReadingTabs()
                 if(r.error!=null) Row(Modifier.fillMaxWidth().background(colors.errorContainer).padding(start=16.dp),verticalAlignment=Alignment.CenterVertically){
                     Text(r.error,Modifier.weight(1f),color=colors.onErrorContainer)
                     Action(icons.Close,"Dismiss"){app.player.fail(null)}
                 }
-                Crossfade(screen,modifier=Modifier.weight(1f),label="Screen"){ page ->
-                    when(page){
+                val swipe=if(inReader && !(screen==Page.Reader && originalPdf)) Modifier.pointerInput(screen){
+                    var distance=0f
+                    detectHorizontalDragGestures(
+                        onDragStart={distance=0f},
+                        onHorizontalDrag={change,amount -> change.consume();distance+=amount},
+                        onDragEnd={
+                            if(kotlin.math.abs(distance)>72.dp.toPx()){
+                                val next=readingPages.indexOf(screen)+(if(distance<0) 1 else -1)
+                                readingPages.getOrNull(next)?.let(::nav)
+                            }
+                        }
+                    )
+                } else Modifier
+                Box(Modifier.weight(1f).fillMaxWidth().then(swipe)){
+                    when(screen){
                         Page.Library -> LibraryView()
                         Page.Reader -> ReaderView()
+                        Page.Cover -> BookCoverView()
                         Page.Contents -> Contents()
                         Page.Marks -> Bookmarks()
                         Page.Rules -> Rules()
@@ -197,13 +243,14 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
                         Page.Appearance -> Appearance()
                         Page.Audio -> EqualizerView()
                     }
+                    if(inReader) FloatingPlay(Modifier.align(Alignment.BottomEnd).padding(end=17.dp,bottom=16.dp))
                 }
-                if(screen!=Page.Reader && r.book!=null && (screen!=Page.Library || r.playing)) {
-                    Surface(color=colors.primaryContainer,shape=RoundedCornerShape(20.dp),modifier=Modifier.padding(10.dp)){
-                        Row(Modifier.fillMaxWidth().clickable { nav(Page.Reader) }.padding(horizontal=12.dp,vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+                if(!inReader && screen!=Page.Reader && r.book!=null && (screen!=Page.Library || r.playing)) {
+                    Surface(color=colors.surfaceContainer,shape=RoundedCornerShape(10.dp),modifier=Modifier.padding(horizontal=10.dp,vertical=6.dp)){
+                        Row(Modifier.fillMaxWidth().clickable { nav(Page.Reader) }.padding(horizontal=12.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
                             Column(Modifier.weight(1f)){
-                                Text(r.book.title,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold)
-                                Text(r.chapter?.title.orEmpty(),fontSize=12.sp,maxLines=1)
+                                Text(r.book.title,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold,fontSize=13.sp)
+                                Text(r.chapter?.title.orEmpty(),fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=colors.onSurfaceVariant)
                             }
                             Action(if(r.playing) icons.Pause else icons.PlayArrow,"Play or pause"){app.player.toggle()}
                             Action(icons.SkipNext,"Next sentence"){app.player.step(1)}
@@ -216,12 +263,86 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
         if(importChoices.isNotEmpty()) ImportSelection()
     }
 }
-@Composable fun MainActivity.ReadingTabs(){
-    val pages=listOf(Page.Contents,Page.Reader,Page.Sleep,Page.Learn)
-    TabRow(selectedTabIndex=pages.indexOf(screen).coerceAtLeast(0),containerColor=colors.primaryContainer){
-        pages.forEach { target -> Tab(selected=screen==target,onClick={nav(target)},text={Text(if(target==Page.Reader) "Read" else if(target==Page.Learn) "Learn" else if(target==Page.Sleep) "Sleep" else "Contents",fontSize=12.sp)}) }
+
+@Composable fun MainActivity.FloatingPlay(modifier:Modifier=Modifier){
+    val r=reading
+    val notify=rememberLauncherForActivityResult(RequestPermission()){}
+    var asked by rememberSaveable {mutableStateOf(false)}
+    FloatingActionButton(
+        onClick={
+            if(!r.playing && !asked && Build.VERSION.SDK_INT>=33 &&
+                androidx.core.content.ContextCompat.checkSelfPermission(this,android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                asked=true;notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+            app.player.toggle()
+        },
+        shape=CircleShape,
+        containerColor=Color(0xfff08b7b),
+        contentColor=Color(0xff281b1a),
+        modifier=modifier.size(54.dp).alpha(if(r.playing) .45f else 1f),
+        elevation=FloatingActionButtonDefaults.elevation(defaultElevation=3.dp)
+    ){
+        Icon(if(r.playing) icons.Pause else icons.PlayArrow,if(r.playing) "Pause" else "Play",Modifier.size(25.dp))
     }
 }
+
+@Composable fun MainActivity.ReadingToolbar(){
+    val r=reading
+    val book=r.book ?: return
+    val n=player
+    var menu by remember {mutableStateOf(false)}
+    var mark by remember {mutableStateOf<Int?>(null)}
+    @Composable fun tool(icon:ImageVector,label:String,click:()->Unit){
+        IconButton(click,modifier=Modifier.size(35.dp)){Icon(icon,label,Modifier.size(20.dp))}
+    }
+    Row(Modifier.fillMaxWidth().height(54.dp).background(colors.primaryContainer).padding(horizontal=8.dp),
+        verticalAlignment=Alignment.CenterVertically){
+        tool(Icons.AutoMirrored.Filled.ArrowBack,"Library"){nav(Page.Library)}
+        Text(book.title,Modifier.weight(1f).padding(horizontal=4.dp),maxLines=1,overflow=TextOverflow.Ellipsis,
+            fontWeight=FontWeight.SemiBold,fontSize=16.sp)
+        tool(icons.GraphicEq,"Narration"){nav(Page.Voice)}
+        tool(icons.BookmarkAdd,"Add bookmark"){mark=r.pos}
+        tool(icons.TextFields,"Reading style"){nav(Page.Appearance)}
+        Box{
+            tool(icons.MoreVert,"More"){menu=true}
+            DropdownMenu(menu,{menu=false}){
+                DropdownMenuItem({Text("Previous sentence")},{menu=false;n.step(-1)})
+                DropdownMenuItem({Text("Next sentence")},{menu=false;n.step(1)})
+                DropdownMenuItem({Text("Rewind 30 seconds")},{menu=false;n.skip(-1)})
+                DropdownMenuItem({Text("Forward 30 seconds")},{menu=false;n.skip(1)})
+                if(r.chapter?.page?.let {it>=0}==true) DropdownMenuItem(
+                    {Text(if(originalPdf) "Text reflow" else "Original PDF")},{menu=false;originalPdf=!originalPdf;nav(Page.Reader)})
+                listOf(Page.Marks,Page.Rules,Page.Audio,Page.Settings).forEach {target ->
+                    DropdownMenuItem({Text(target.label)},{menu=false;nav(target)})
+                }
+                DropdownMenuItem({Text("Stop playback")},{menu=false;n.stop()})
+            }
+        }
+    }
+    mark?.let {pos ->
+        InputDialog("New bookmark","Sentence ${pos+1}","Save",{mark=null}){
+            task {app.dao.save(Mark(book=book.id,pos=pos,note=it))};mark=null
+        }
+    }
+}
+
+@Composable fun MainActivity.ReadingTabs(){
+    Row(Modifier.fillMaxWidth().background(colors.primaryContainer).padding(start=9.dp,end=9.dp,bottom=8.dp,top=4.dp),
+        horizontalArrangement=Arrangement.spacedBy(3.dp)){
+        readingPages.forEach {target ->
+            val active=screen==target
+            Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(7.dp))
+                .background(if(active) colors.tertiaryContainer else Color.Transparent)
+                .selectable(selected=active,role=Role.Tab,onClick={nav(target)}),contentAlignment=Alignment.Center){
+                Text(when(target){Page.Reader->"Read";Page.Sleep->"Sleep";Page.Learn->"Learn";else->target.label},
+                    fontSize=12.sp,color=if(active) colors.primary else colors.onSurfaceVariant,
+                    fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal,maxLines=1)
+            }
+        }
+    }
+    HorizontalDivider(color=colors.surfaceVariant)
+}
+
 @Composable private fun MainActivity.ImportSelection(){
     var selected by remember(importChoices){mutableStateOf(setOf<Uri>())}
     AlertDialog(onDismissRequest={importChoices=emptyList()},title={Text("Choose books to import")},text={

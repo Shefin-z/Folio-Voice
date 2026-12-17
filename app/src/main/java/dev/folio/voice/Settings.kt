@@ -59,7 +59,7 @@ import java.util.Locale
         Label("Background playback • ColorOS")
         Hint("If audio stops when the screen locks, open App info for Folio Voice and allow notifications. Under battery usage, allow background activity. Check the speech engine’s battery settings too. Some ColorOS versions offer Auto launch and a lock in Recent apps. Names vary by version.")
         Link(icons.Info,"Open app info"){system(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
-        Label("Folio Voice 1.0.3")
+        Label("Folio Voice 1.0.4")
         Hint("Books stay in app storage. OCR uses the bundled Google ML Kit Latin model. Its SDK may collect usage metrics through Google services. Folio Voice has no internet permission. Speech is handled by your selected Android engine. To check its offline behavior, try a preview in airplane mode.")
     }
     restore?.let { uri ->

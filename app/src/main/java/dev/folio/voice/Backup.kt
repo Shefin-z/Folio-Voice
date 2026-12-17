@@ -18,9 +18,10 @@ suspend fun Folio.exportData(uri:Uri)=withContext(Dispatchers.IO){
             obj("folio" to 1, "options" to JSONObject(prefs),
                 "library" to objects(dao.books().first().map { b ->
                     obj("id" to b.id,"title" to b.title,"author" to b.author,"lang" to b.lang,"format" to b.format,
-                        "added" to b.added,"opened" to b.opened,"count" to b.count,"pos" to b.pos,"done" to b.finished)
+                        "added" to b.added,"opened" to b.opened,"count" to b.count,"pos" to b.pos,"done" to b.finished,"readCount" to b.readCount)
                 }),
                 "excluded" to objects(dao.chaptersAll().filter {it.excluded}.map {obj("id" to it.book,"start" to it.start)}),
+                "chapterProgress" to objects(dao.chaptersAll().filter {it.readCount>0}.map {obj("id" to it.book,"start" to it.start,"readCount" to it.readCount)}),
                 "marks" to objects(dao.marks().first().map {obj("book" to it.book,"pos" to it.pos,"note" to it.note)}),
                 "rules" to objects(dao.rules().first().map {r ->
                     obj("pattern" to r.pattern,"replacement" to r.replacement,"whole" to r.whole,
@@ -60,11 +61,16 @@ suspend fun Folio.restoreData(uri:Uri)=withContext(Dispatchers.IO){
         }
         val books=json.getJSONArray("library").rows().map {o ->
             Book(o.getString("id"),o.getString("title"),o.getString("author"),o.getString("lang"),o.getString("format"),
-                o.getLong("added"),o.getInt("count"),o.getLong("opened"),o.getInt("pos"),o.getBoolean("done")).also {
-                require(it.id.matches(Regex("[0-9a-f]{64}")) && it.pos in 0 until it.count)
+                o.getLong("added"),o.getInt("count"),o.getLong("opened"),o.getInt("pos"),o.getBoolean("done"),o.optInt("readCount",-1)).also {
+                require(it.id.matches(Regex("[0-9a-f]{64}")) && it.pos in 0 until it.count && it.readCount in -1..it.count)
             }
         }.associateBy {it.id}
         val exclusions=json.getJSONArray("excluded").rows().map {it.getString("id") to it.getInt("start")}.toSet()
+        val readProgress=json.optJSONArray("chapterProgress")?.rows().orEmpty().associate {o ->
+            val id=o.getString("id");val start=o.getInt("start");val count=o.getInt("readCount")
+            require(id in books && start in 0 until books.getValue(id).count && count in 0..(books.getValue(id).count-start))
+            (id to start) to count
+        }
         val incoming=json.getJSONArray("rules").rows().map {o ->
             Rule(0,o.getString("pattern"),o.getString("replacement"),o.getBoolean("whole"),o.getBoolean("sensitive"),
                 o.getBoolean("regex"),o.getBoolean("silence"),o.getBoolean("enabled")).also {it.compile()}
@@ -73,10 +79,25 @@ suspend fun Folio.restoreData(uri:Uri)=withContext(Dispatchers.IO){
             val chapters=dao.chaptersAll().groupBy {it.book}
             books.values.forEach {b ->
                 val existing=dao.book(b.id)
-                dao.save(if(existing==null) b else existing.copy(pos=b.pos.coerceAtMost(existing.count-1),finished=b.finished,opened=b.opened))
                 val local=chapters[b.id].orEmpty()
-                if(local.isNotEmpty()) dao.save(local.map {it.copy(excluded=(it.book to it.start) in exclusions)})
-                else dao.save(exclusions.filter {it.first==b.id}.map {Chapter(b.id,it.second,"",0,-1,true)})
+                val connected=local.any {it.size>0}
+                val rows=if(connected) local.map {c ->
+                    val excluded=(c.book to c.start) in exclusions
+                    val restored=if(b.readCount<0) legacyChapterRead(b,c.start,c.size,excluded)
+                        else (readProgress[c.book to c.start] ?: 0).coerceAtMost(c.size)
+                    c.copy(excluded=excluded,readCount=maxOf(c.readCount,restored))
+                } else {
+                    val starts=(local.map {it.start}+exclusions.filter {it.first==b.id}.map {it.second}
+                        +readProgress.keys.filter {it.first==b.id}.map {it.second}).distinct()
+                    val oldCounts=local.associate {it.start to it.readCount}
+                    starts.map {start -> Chapter(b.id,start,"",0,-1,(b.id to start) in exclusions,
+                        maxOf(oldCounts[start] ?: 0,readProgress[b.id to start] ?: 0))}
+                }
+                val base=if(existing==null) b else existing.copy(pos=b.pos.coerceAtMost(existing.count-1),finished=b.finished,opened=b.opened)
+                val count=if(connected || b.readCount>=0 || (existing?.readCount ?: -1)>=0) rows.sumOf {it.readCount} else -1
+                dao.save(base.copy(readCount=count.coerceAtMost(base.count)))
+                dao.clearChapters(b.id)
+                dao.save(rows)
             }
             val marks=dao.marks().first().map {it.copy(id=0)}.toMutableSet()
             json.getJSONArray("marks").rows().forEach {o ->

@@ -11,8 +11,8 @@ android {
         applicationId = "dev.folio.voice"
         minSdk = 29
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.0.3"
+        versionCode = 8
+        versionName = "1.0.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     testOptions { unitTests.isIncludeAndroidResources = true }

@@ -1,5 +1,9 @@
-﻿Folio Voice 1.0.3 improves reader responsiveness for long books and shortens the gap between spoken sentences.
+Folio Voice 1.0.4 brings the approved interactive redesign to Android.
 
-The reader now finds the current chapter with a binary search. In standard narration, Folio sends the next sentence to Android while the current sentence is playing. Pause and seek clear queued speech. The default sentence pause is zero milliseconds. Saved custom timing, pronunciation rules and Learn Mode continue to work.
+- Full-page text with inline sentence highlights and one floating Play/Pause button. The button becomes translucent while narration plays.
+- Cover, Contents, Read, Sleep and Learn tabs with horizontal swipe navigation.
+- Per-chapter reading percentages, completion labels and total book progress in Contents. Skipped chapters retain their own progress.
+- Compact library cards, voice settings and the revised sleep timer.
+- The existing signing certificate and a database migration preserve your library and reading positions. Older saved positions initialize the new chapter progress counters.
 
-Download **folio-voice-phone-debug.apk** and choose **Update** to keep your library and reading positions.
+Download **folio-voice-phone-debug.apk** and choose **Update**.

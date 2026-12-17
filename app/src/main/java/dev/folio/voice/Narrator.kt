@@ -7,10 +7,12 @@ import kotlinx.coroutines.flow.*
 
 data class Reading(val book:Book?=null,val chapters:List<Chapter> = emptyList(),val lines:List<String> = emptyList(),
                    val pos:Int=0,val playing:Boolean=false,val waiting:Boolean=false,val done:Boolean=false,
-                   val error:String?=null,val turn:Int=0,val loading:Boolean=false){
+                   val error:String?=null,val turn:Int=0,val loading:Boolean=false,
+                   val activeRead:Int=0,val totalRead:Int=0){
     val chapter get()=chapters.at(pos)
     val index get()=pos-(chapter?.start ?: 0)
-    val progress get()=if(done) 1f else pos.toFloat()/(book?.count ?: 1)
+    fun readCount(c:Chapter):Int = if(c.start==chapter?.start) maxOf(c.readCount,activeRead) else c.readCount
+    val progress get()=(totalRead.toFloat()/(book?.count ?: 1)).coerceIn(0f,1f)
     fun seconds(speed:Int,all:Boolean):Int {
         val active = chapter ?: return 0
         val left = if (all) chapters.sumOf {
@@ -65,7 +67,9 @@ class Narrator(val app:Folio) {
                 val c=chapters.at(pos) ?: error("Import the original document again")
                 val lines=withContext(Dispatchers.IO){ app.directory(id).linesAt(c) }
                 currentCoroutineContext().ensureActive()
-                r=Reading(book,chapters,lines,pos,done=at==null && book.finished)
+                r=Reading(book,chapters,lines,pos,done=at==null && book.finished,
+                    activeRead=c.readCount,totalRead=chapters.sumOf {it.readCount})
+                if(at!=null) recordRead(pos-c.start)
                 val now=System.currentTimeMillis()
                 app.dao.opened(id,now)
                 app.dao.visit(Visit(book=id,at=now,pos=pos))
@@ -132,6 +136,7 @@ class Narrator(val app:Folio) {
                     val next = r.lines.getOrNull(r.index + 1)
                     queued = next?.takeIf { it.isNotBlank() && it.length <= speech.maxInputLength }?.let(speech::enqueue)
                     current.await()
+                    recordRead(r.index+1)
                     pos = target + 1
                     continue
                 }
@@ -156,13 +161,22 @@ class Narrator(val app:Folio) {
                         gate=null
                         r=r.copy(waiting=false)
                     }
+                    recordRead(r.index+1)
                     delay(sentencePause.toLong())
-                }
+                } else recordRead(r.index+1)
                 pos=target+1
             }
         }
     }
     fun proceed(){ gate?.complete(Unit) }
+    private fun recordRead(count:Int){
+        val c=r.chapter ?: return
+        val previous=r.readCount(c)
+        val reached=count.coerceIn(0,c.size)
+        if(reached<=previous) return
+        r=r.copy(activeRead=reached,totalRead=r.totalRead+reached-previous)
+        app.scope.launch {app.dao.recordRead(c.book,c.start,reached)}
+    }
     private suspend fun save(done:Boolean=false) {
         val book=r.book ?: return
         val pos=r.pos
@@ -171,10 +185,18 @@ class Narrator(val app:Folio) {
     }
     private suspend fun move(pos:Int) {
         val c=r.chapters.at(pos) ?: return
+        val old=r.chapter
+        val same=c.start==old?.start
         val dir=app.directory(r.book!!.id)
-        val lines=if(c==r.chapter) r.lines else withContext(Dispatchers.IO){dir.linesAt(c)}
+        val lines=if(same) r.lines else withContext(Dispatchers.IO){dir.linesAt(c)}
         currentCoroutineContext().ensureActive()
-        r=r.copy(pos=pos,lines=lines,done=false,turn=1,error=null)
+        val chapters=if(!same && old!=null && r.activeRead>old.readCount){
+            val index=r.chapters.binarySearchBy(old.start){it.start}
+            r.chapters.toMutableList().apply {this[index]=old.copy(readCount=r.activeRead)}
+        } else r.chapters
+        r=r.copy(pos=pos,lines=lines,chapters=chapters,activeRead=if(same) r.activeRead else c.readCount,
+            done=false,turn=1,error=null)
+        recordRead(pos-c.start)
         save()
         currentCoroutineContext().ensureActive()
     }
@@ -206,10 +228,9 @@ class Narrator(val app:Folio) {
         dest?.let { seek(it.start) }
     }
     fun include(c:Chapter,enabled:Boolean){
-        val changed=c.copy(excluded=!enabled)
-        r=r.copy(chapters=r.chapters.map { if(it==c) changed else it })
-        app.scope.launch { app.dao.save(listOf(changed)) }
-        if(r.playing && r.chapter==changed && !enabled) refresh()
+        r=r.copy(chapters=r.chapters.map {if(it.start==c.start) it.copy(excluded=!enabled) else it})
+        app.scope.launch {app.dao.excludeChapter(c.book,c.start,!enabled)}
+        if(r.playing && r.chapter?.start==c.start && !enabled) refresh()
     }
     fun preview(input:String,custom:List<Rule> = rules.value) {
         pause()

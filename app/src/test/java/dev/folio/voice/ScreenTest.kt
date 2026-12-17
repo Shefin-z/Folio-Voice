@@ -56,6 +56,9 @@ class ScreenTest {
         activity.screen=Page.Reader
         reader.setup()
         frame("Reader")
+        app.player.state.value=app.player.state.value.copy(playing=true)
+        frame("ReaderPlaying")
+        app.player.state.value=app.player.state.value.copy(playing=false)
         reader.pause().stop().destroy()
         // A simulated engine has no Android service to deliver an init callback.
         // End its loading state before rendering the voice screen's animation.

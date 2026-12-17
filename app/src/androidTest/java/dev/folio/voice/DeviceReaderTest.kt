@@ -69,10 +69,16 @@ class DeviceReaderTest {
         assertNull(app.player.speech.catalog.value.error)
         assertTrue(app.player.speech.catalog.value.voices.any {it.local()})
         runBlocking {app.set("language","usa").join();app.set("speed.en-US",180).join()}
-        instrument.runOnMainSync {app.player.play()}
+        val play=device.wait(Until.findObject(By.desc("Play")),10000)
+        assertNotNull(play)
+        assertFalse(device.hasObject(By.desc("Previous sentence")))
+        play.click()
         waitFor("Real speech did not advance: ${app.player.state.value.error}",45){app.player.state.value.pos>0 || app.player.state.value.done}
         assertNull(app.player.state.value.error)
-        instrument.runOnMainSync {app.player.pause()}
+        val pause=device.findObject(By.desc("Pause"))
+        if(pause!=null) pause.click()
+        else instrument.runOnMainSync {app.player.pause()}
+        waitFor("Floating pause did not stop playback"){!app.player.state.value.playing}
         val pausedAt = app.player.state.value.pos
         assertFalse(app.player.state.value.playing)
         SystemClock.sleep(1200)
@@ -81,7 +87,18 @@ class DeviceReaderTest {
             File(app.cacheDir,"device-reader.png").outputStream().use {image.compress(Bitmap.CompressFormat.PNG,100,it)}
             image.recycle()
         }
-        instrument.runOnMainSync {app.player.play()}
+        assertTrue(app.player.state.value.totalRead>0)
+        val contents=device.wait(Until.findObject(By.text("Contents")),10000)
+        assertNotNull(contents);contents.click()
+        val progressText=device.wait(Until.findObject(By.textContains("% read")),10000)
+        assertNotNull(progressText)
+        assertFalse(progressText.text.startsWith("0%"))
+        val cover=device.wait(Until.findObject(By.text("Cover")),10000)
+        assertNotNull(cover);cover.click()
+        assertTrue(device.wait(Until.hasObject(By.text("Continue reading")),10000))
+        device.findObject(By.text("Continue reading")).click()
+        val resume=device.wait(Until.findObject(By.desc("Play")),10000)
+        assertNotNull(resume);resume.click()
         waitFor("Speech did not resume after pausing the queue",45) {
             app.player.state.value.pos > pausedAt || app.player.state.value.done
         }

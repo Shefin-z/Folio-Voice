@@ -49,9 +49,9 @@ He handed her a small brass lamp. Behind its blue glass, a moth was asleep.
 “Hold it high,” he said. “We have a new stop tonight.”
 The river opened like a book. Somewhere beyond the last row of houses, a shore of white sand began to shine."""
 
-@Composable fun Cover(book:Book?,width:Int){
+@Composable fun Cover(book:Book?,width:Int,fit:Boolean=false){
     val app=activity.app
-    val img by produceState<ImageBitmap?>(null,book?.id){
+    val img by produceState<ImageBitmap?>(null,book?.id,width){
         if(book!=null) value=withContext(Dispatchers.IO){
             try { sampled(app.directory(book.id).resolve("cover"),width*3)?.asImageBitmap() }
             catch(e:CancellationException){throw e}
@@ -59,7 +59,7 @@ The river opened like a book. Somewhere beyond the last row of houses, a shore o
         }
     }
     Box(Modifier.width(width.dp).aspectRatio(.71f).clip(RoundedCornerShape(4.dp,10.dp,10.dp,4.dp))){
-        if(img!=null) Image(img!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+        if(img!=null) Image(img!!,null,Modifier.fillMaxSize(),contentScale=if(fit) ContentScale.Fit else ContentScale.Crop)
         else {
             val tone=when((book?.title?.length ?: 15)%3){1->Color(0xff633c4c);2->Color(0xff344d70);else->Color(0xff14564d)}
             Canvas(Modifier.fillMaxSize()){
@@ -79,7 +79,7 @@ The river opened like a book. Somewhere beyond the last row of houses, a shore o
     }
 }
 @Composable fun MainActivity.LibraryView(){
-    val books by remember { app.dao.books() }.collectAsStateWithLifecycle(emptyList())
+    val books by app.books.collectAsStateWithLifecycle()
     val p=options
     var query by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
@@ -88,7 +88,7 @@ The river opened like a book. Somewhere beyond the last row of houses, a shore o
     val picker=rememberLauncherForActivityResult(OpenDocument()){it?.let {u -> files(listOf(u))}}
     val multiple=rememberLauncherForActivityResult(OpenMultipleDocuments()){files(it)}
     val folder=rememberLauncherForActivityResult(OpenDocumentTree()){it?.let {u -> scanFolder(u)}}
-    val recent=books.firstOrNull { it.opened>0 }
+    val current=reading.book?.id
     val sort=p["sort"] ?: "Recent"
     val shown=remember(books,query,sort){
         books.filter { it.title.contains(query,true) || it.author.contains(query,true) }.let { list ->
@@ -96,74 +96,93 @@ The river opened like a book. Somewhere beyond the last row of houses, a shore o
         }
     }
     Box(Modifier.fillMaxSize(),contentAlignment=Alignment.TopCenter){
-        LazyColumn(Modifier.widthIn(max=760.dp).fillMaxSize(),contentPadding=PaddingValues(start=20.dp,end=20.dp,bottom=110.dp)){
+        LazyColumn(Modifier.widthIn(max=760.dp).fillMaxSize(),contentPadding=PaddingValues(start=15.dp,end=15.dp,top=16.dp,bottom=18.dp),
+            verticalArrangement=Arrangement.spacedBy(10.dp)){
             item {
-                Text("Library",fontFamily=FontFamily.Serif,fontSize=40.sp,letterSpacing=(-1.2).sp,modifier=Modifier.padding(top=10.dp,bottom=20.dp))
-                if(query.isEmpty() && (recent!=null || books.isEmpty())){
-                    val resume={ if(recent!=null) open(recent.id) else text(sample,"The Night Ferry.txt") }
-                    Surface(shape=RoundedCornerShape(26.dp),color=Color(0xff123f38),onClick=resume){
-                        Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(18.dp)){
-                            Cover(recent,100)
-                            Column(Modifier.weight(1f)){
-                                Text(if(recent==null) "SHORT STORY" else "CONTINUE",color=Color(0xffffd39e),fontWeight=FontWeight.Bold,letterSpacing=1.5.sp,fontSize=11.sp)
-                                Spacer(Modifier.height(8.dp))
-                                Text(recent?.title ?: "The Night Ferry",fontFamily=FontFamily.Serif,color=Color.White,fontSize=23.sp,lineHeight=26.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(6.dp))
-                                Text(if(recent==null) "2 chapters  ·  1 min" else if(recent.finished) "Finished" else "${100L*recent.pos/recent.count}% read",color=Color(0xffb6d9cf),fontSize=13.sp)
-                                Spacer(Modifier.height(14.dp))
-                                FilledTonalButton(onClick=resume,colors=ButtonDefaults.filledTonalButtonColors(containerColor=Color(0xffc1efdb),contentColor=Color(0xff123f38)),contentPadding=PaddingValues(horizontal=16.dp)){
-                                    Text(if(recent==null) "Try a story" else "Resume"); Spacer(Modifier.width(6.dp));Icon(Icons.AutoMirrored.Filled.ArrowForward,null,Modifier.size(17.dp))
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text("Your books",fontSize=25.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.6).sp)
+                        Text("${books.size} in library",fontSize=12.sp,color=colors.onSurfaceVariant)
+                    }
+                    Box{
+                        Button({menu=true},shape=RoundedCornerShape(9.dp),contentPadding=PaddingValues(horizontal=14.dp,vertical=9.dp)){
+                            Icon(icons.Add,null,Modifier.size(18.dp));Spacer(Modifier.width(5.dp));Text("Add book",fontSize=12.sp)
+                        }
+                        DropdownMenu(menu,{menu=false}){
+                            DropdownMenuItem({Text("Choose one book")},{menu=false;picker.launch(arrayOf("*/*"))},leadingIcon={Icon(icons.FileOpen,null)})
+                            DropdownMenuItem({Text("Choose multiple files")},{menu=false;multiple.launch(arrayOf("*/*"))},leadingIcon={Icon(icons.LibraryBooks,null)})
+                            DropdownMenuItem({Text("Choose books from folder")},{menu=false;folder.launch(null)},leadingIcon={Icon(icons.FolderOpen,null)})
+                            DropdownMenuItem({Text("Paste text")},{menu=false;paste=true},leadingIcon={Icon(icons.ContentPaste,null)})
+                        }
+                    }
+                }
+                if(books.isNotEmpty()){
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedTextField(query,{query=it},leadingIcon={Icon(icons.Search,null)},placeholder={Text("Search books and authors",fontSize=13.sp)},singleLine=true,
+                        modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(9.dp),
+                        trailingIcon={if(query.isNotBlank()) Action(icons.Clear,"Clear"){query=""}})
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        Text("${shown.size} books",fontSize=12.sp,color=colors.onSurfaceVariant)
+                        Spacer(Modifier.weight(1f))
+                        var sorting by remember {mutableStateOf(false)}
+                        Box{
+                            TextButton({sorting=true}){Text(sort,fontSize=12.sp);Icon(icons.ArrowDropDown,null,Modifier.size(16.dp))}
+                            DropdownMenu(sorting,{sorting=false}){
+                                listOf("Recent","Title","Author","Added").forEach {value ->
+                                    DropdownMenuItem({Text(value)},{app.set("sort",value);sorting=false})
                                 }
                             }
                         }
                     }
-                }
-                Spacer(Modifier.height(22.dp))
-                if(books.isEmpty()){
-                    Label("Your bookshelf")
-                    Text("Bring a book along",fontFamily=FontFamily.Serif,fontSize=25.sp,modifier=Modifier.padding(vertical=6.dp))
-                    Hint("Add books, documents or a photo of a page. Read on screen or listen with a voice installed on your phone.")
-                    Spacer(Modifier.height(14.dp))
-                    Link(icons.FolderOpen,"Scan a folder"){folder.launch(null)}
-                    Link(icons.ContentPaste,"Paste text"){paste=true}
                 } else {
-                    OutlinedTextField(query,{query=it},leadingIcon={Icon(icons.Search,null)},placeholder={Text("Search titles and authors")},singleLine=true,
-                        modifier=Modifier.fillMaxWidth(),shape=CircleShape,trailingIcon={if(query.isNotBlank()) Action(icons.Clear,"Clear"){query=""}})
-                    Row(verticalAlignment=Alignment.CenterVertically){
-                        Label("Books  ·  ${shown.size}"); Spacer(Modifier.weight(1f))
-                        var sorting by remember { mutableStateOf(false) }
-                        Box {
-                            TextButton({sorting=true}){Text(sort);Icon(icons.ArrowDropDown,null)}
-                            DropdownMenu(sorting,{sorting=false}){listOf("Recent","Title","Author","Added").forEach { DropdownMenuItem({Text(it)},{app.set("sort",it); sorting=false}) }}
+                    Spacer(Modifier.height(18.dp))
+                    Surface(color=colors.surfaceContainer,shape=RoundedCornerShape(10.dp),border=BorderStroke(1.dp,colors.outline)){
+                        Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+                            Cover(null,76)
+                            Column(Modifier.weight(1f)){
+                                Text("The Night Ferry",fontWeight=FontWeight.SemiBold,fontSize=15.sp)
+                                Hint("Original Folio story")
+                                TextButton({text(sample,"The Night Ferry.txt")}){Text("Try a story")}
+                            }
                         }
                     }
                 }
             }
             items(shown,key={it.id}){b ->
-                Row(Modifier.fillMaxWidth().clickable {open(b.id)}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-                    Cover(b,58)
-                    Column(Modifier.weight(1f).padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-                        Text(b.title,maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
-                        Hint(listOf(b.author,b.format.uppercase(),if(!app.directory(b.id).isDirectory) "Reimport file" else if(b.finished) "Finished" else "${100L*b.pos/b.count}%").filter { it.isNotBlank() }.joinToString("  ·  "))
-                        LinearProgressIndicator(progress={ if(b.finished) 1f else b.pos.toFloat()/b.count },modifier=Modifier.fillMaxWidth())
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            FilledTonalButton(onClick={open(b.id)},modifier=Modifier.semantics {contentDescription="Read ${b.title}"},contentPadding=PaddingValues(horizontal=14.dp)){Text(if(b.pos>0) "Resume" else "Read")}
-                            OutlinedButton(onClick={open(b.id,play=true)},modifier=Modifier.semantics {contentDescription="Listen to ${b.title}"},contentPadding=PaddingValues(horizontal=14.dp)){Icon(icons.PlayArrow,null,Modifier.size(16.dp));Text("Listen")}
+                val active=b.id==current
+                val reached=if(b.readCount>=0) b.readCount else b.pos
+                val pct=(100L*reached/b.count.coerceAtLeast(1)).toInt()
+                Surface(shape=RoundedCornerShape(10.dp),color=if(active) colors.tertiaryContainer else colors.surfaceContainer,
+                    border=BorderStroke(1.dp,if(active) colors.primary else colors.outline)){
+                    Column {
+                        Row(Modifier.fillMaxWidth().padding(start=12.dp,end=4.dp,top=12.dp,bottom=9.dp),verticalAlignment=Alignment.Top){
+                            Box(Modifier.clickable {open(b.id)}){Cover(b,76)}
+                            Column(Modifier.weight(1f).padding(start=12.dp,end=3.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+                                Text(b.title,Modifier.clickable {open(b.id)},maxLines=3,overflow=TextOverflow.Ellipsis,fontSize=15.sp,fontWeight=FontWeight.SemiBold,lineHeight=20.sp)
+                                Text(listOf(b.author,b.format.uppercase()).filter {it.isNotBlank()}.joinToString(" · "),
+                                    fontSize=11.sp,color=colors.onSurfaceVariant,lineHeight=15.sp)
+                                Text(if(!app.directory(b.id).isDirectory) "Reimport file" else (if(active) "Current book · " else "")+"$pct% read",
+                                    fontSize=11.sp,color=if(active) colors.primary else colors.onSurfaceVariant)
+                                Row(horizontalArrangement=Arrangement.spacedBy(3.dp)){
+                                    TextButton({open(b.id)},modifier=Modifier.semantics {contentDescription="Read ${b.title}"},
+                                        contentPadding=PaddingValues(horizontal=6.dp)){
+                                        Text(if(b.pos>0) "Resume" else "Read",fontSize=12.sp)
+                                    }
+                                    TextButton({open(b.id,play=true)},modifier=Modifier.semantics {contentDescription="Listen to ${b.title}"},
+                                        contentPadding=PaddingValues(horizontal=6.dp)){
+                                        Icon(icons.PlayArrow,null,Modifier.size(15.dp));Text("Listen",fontSize=12.sp)
+                                    }
+                                }
+                            }
+                            IconButton({remove=b},modifier=Modifier.size(32.dp)){Icon(icons.MoreVert,"Book details",Modifier.size(20.dp))}
                         }
+                        LinearProgressIndicator(progress={pct/100f},modifier=Modifier.fillMaxWidth().height(3.dp),
+                            trackColor=colors.surfaceVariant)
                     }
-                    Action(icons.MoreVert,"Book details"){remove=b}
                 }
-                HorizontalDivider(color=colors.surfaceVariant)
             }
-        }
-        Box(Modifier.align(Alignment.BottomEnd).padding(20.dp)){
-            ExtendedFloatingActionButton(onClick={menu=true},icon={Icon(icons.Add,null)},text={Text("Add book")},containerColor=colors.primary,contentColor=colors.onPrimary)
-            DropdownMenu(menu,{menu=false}){
-                DropdownMenuItem({Text("Choose one book")},{menu=false;picker.launch(arrayOf("*/*"))},leadingIcon={Icon(icons.FileOpen,null)})
-                DropdownMenuItem({Text("Choose multiple files")},{menu=false;multiple.launch(arrayOf("*/*"))},leadingIcon={Icon(icons.LibraryBooks,null)})
-                DropdownMenuItem({Text("Choose books from folder")},{menu=false;folder.launch(null)},leadingIcon={Icon(icons.FolderOpen,null)})
-                DropdownMenuItem({Text("Paste text")},{menu=false;paste=true},leadingIcon={Icon(icons.ContentPaste,null)})
-            }
+            if(books.isNotEmpty() && shown.isEmpty()) item {Hint("No books match your search.")}
+            item {Link(icons.FolderOpen,"Scan a folder"){folder.launch(null)}}
         }
     }
     if(paste) InputDialog("Paste text","","Add to library",{paste=false}){text(it,"Quick read.txt");paste=false}

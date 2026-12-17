@@ -25,6 +25,7 @@ class RuntimeTest {
             assertEquals(2,chapters.size)
             app.dao.save(listOf(chapters.last().copy(excluded=true)))
             app.dao.position(id,1,false)
+            app.dao.recordRead(id,chapters.first().start,1)
             app.dao.save(Mark(book=id,pos=1,note="Here"))
             app.dao.save(Rule(pattern="city",replacement="town"))
             app.settings.edit {it[stringPreferencesKey("font")]="22"}
@@ -42,7 +43,41 @@ class RuntimeTest {
             app.importer.add(shared=original,name="Reconnected.txt")
             assertEquals(1,app.dao.book(id)!!.pos)
             assertTrue(app.dao.chapters(id).first().last().excluded)
+            assertEquals(1,app.dao.chapters(id).first().first().readCount)
+            assertEquals(1,app.dao.book(id)!!.readCount)
         }
+    }
+    @Test fun upgradeRetainsLibraryAndSeedsChapterProgress(){
+        val app=RuntimeEnvironment.getApplication() as Folio
+        val path=app.getDatabasePath("upgrade-test.db")
+        path.parentFile?.mkdirs()
+        val schema=org.json.JSONObject(File("schemas/dev.folio.voice.Library/1.json").readText())
+            .getJSONObject("database").getJSONArray("entities")
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(path,null).use {db ->
+            for(i in 0 until schema.length()){
+                val entity=schema.getJSONObject(i)
+                db.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}",entity.getString("tableName")))
+            }
+            db.execSQL("INSERT INTO Book VALUES ('book','An older book','Author','en','txt',1,15,1,12,0)")
+            db.execSQL("INSERT INTO Chapter VALUES ('book',0,'First',5,-1,0)")
+            db.execSQL("INSERT INTO Chapter VALUES ('book',5,'Skipped',5,-1,1)")
+            db.execSQL("INSERT INTO Chapter VALUES ('book',10,'Current',5,-1,0)")
+            db.execSQL("INSERT INTO Mark VALUES (1,'book',12,'Saved passage')")
+            db.version=1
+        }
+        val db=androidx.room.Room.databaseBuilder(app,Library::class.java,"upgrade-test.db")
+            .addMigrations(libraryMigration1To2).build()
+        try {
+            runBlocking(Dispatchers.IO){
+                val dao=db.shelf()
+                assertEquals(12,dao.book("book")!!.pos)
+                assertEquals(7,dao.book("book")!!.readCount)
+                assertEquals(listOf(5,0,2),dao.chapters("book").first().map {it.readCount})
+                assertEquals("Saved passage",dao.marks().first().single().note)
+                dao.recordRead("book",10,4);dao.recordRead("book",10,2)
+                assertEquals(9,dao.book("book")!!.readCount)
+            }
+        } finally {db.close()}
     }
     @Test fun activityLaunch(){
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()

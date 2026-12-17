@@ -32,10 +32,10 @@ import java.util.Locale
 
 import kotlin.math.roundToInt
 
-@Composable fun Panel(body:@Composable ColumnScope.()->Unit) {
+@Composable fun Panel(bottomPadding:Dp=24.dp,body:@Composable ColumnScope.()->Unit) {
     Box(Modifier.fillMaxSize(),contentAlignment=Alignment.TopCenter){
-        Column(Modifier.widthIn(max=680.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=21.dp,vertical=10.dp),
-            verticalArrangement=Arrangement.spacedBy(6.dp)) {body();Spacer(Modifier.height(24.dp))}
+        Column(Modifier.widthIn(max=680.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=10.dp),
+            verticalArrangement=Arrangement.spacedBy(6.dp)) {body();Spacer(Modifier.height(bottomPadding))}
     }
 }
 @Composable fun Link(icon:ImageVector,title:String,sub:String="",click:()->Unit){
@@ -71,12 +71,13 @@ import kotlin.math.roundToInt
 }
 @Composable fun Choose(label:String,value:String,items:Map<String,String>,select:(String)->Unit){
     var show by remember {mutableStateOf(false)}
-    Surface(onClick={show=true},shape=RoundedCornerShape(16.dp),color=colors.surfaceContainer){
-        Row(Modifier.fillMaxWidth().padding(15.dp),verticalAlignment=Alignment.CenterVertically){
-            Column(Modifier.weight(1f)){Hint(label);Text(items[value] ?: "Unavailable · $value",fontWeight=FontWeight.SemiBold)}
+    Surface(onClick={show=true},shape=RoundedCornerShape(7.dp),color=colors.surface){
+        Row(Modifier.fillMaxWidth().padding(vertical=12.dp,horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(label,fontSize=13.sp,fontWeight=FontWeight.Medium);Text(items[value] ?: "Unavailable · $value",fontSize=12.sp,color=colors.onSurfaceVariant)}
             Icon(icons.ExpandMore,null)
         }
     }
+    HorizontalDivider(color=colors.surfaceVariant)
     if(show){
         var query by remember {mutableStateOf("")}
         AlertDialog({show=false},title={Text(label)},text={
@@ -104,7 +105,7 @@ import kotlin.math.roundToInt
     fun change(name:String,value:String){ task { app.set(name,value).join();app.options.first {it[name]==value};n.refresh() } }
     var example by rememberSaveable { mutableStateOf(n.state.value.let { it.lines.getOrNull(it.index) }?.take(240) ?: "A quiet evening is a good time for a story.") }
     Panel {
-        Label("Speech on this device")
+        Label("Voice")
         Choose("Speech engine",p["engine"].orEmpty(),mapOf("" to "System default")+info.engines,n::changeEngine)
         if(info.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         info.error?.let {Text(it,color=colors.error)}
@@ -137,14 +138,14 @@ fun MainActivity.system(intent:Intent){
 @Composable fun MainActivity.Appearance(){
     Panel {
         val p=options
-        val size=p.num("font",20)
+        val size=p.num("font",17)
         Text("A light shone across the river.",Modifier.fillMaxWidth().background(if(p.on("sepia")) Color(0xfff7e8ca) else colors.surfaceContainer,RoundedCornerShape(18.dp)).padding(18.dp),
             color=if(p.on("sepia")) Color(0xff3c3024) else colors.onSurface,
-            fontSize=size.sp,lineHeight=(size*p.num("line",150)/100f).sp,fontFamily=if(p.on("sans")) FontFamily.SansSerif else FontFamily.Serif)
-        OptionRange("Text size","font",20,14..38," sp")
-        OptionRange("Line spacing","line",150,110..230,"%",5)
-        OptionRange("Paragraph spacing","gap",8,0..36," dp",2)
-        Preference("Sans serif","sans")
+            fontSize=size.sp,lineHeight=(size*p.num("line",145)/100f).sp,fontFamily=if(p.on("sans",true)) FontFamily.SansSerif else FontFamily.Serif)
+        OptionRange("Text size","font",17,14..38," sp")
+        OptionRange("Line spacing","line",145,110..230,"%",5)
+        OptionRange("Paragraph spacing","gap",14,0..36," dp",2)
+        Preference("Sans serif","sans",true)
         Preference("Warm paper background","sepia")
         Preference("Follow narration","scroll",true)
         Preference("Highlight sentence","highlight",true)
@@ -152,7 +153,8 @@ fun MainActivity.system(intent:Intent){
     }
 }
 @Composable fun MainActivity.Learn(){
-    Panel {
+    Panel(bottomPadding=90.dp) {
+        Label("Practice")
         Preference("Learn mode","learn")
         Hint("Repeat each sentence, then leave time to say it aloud. Tap Continue in the reader to finish the wait early.")
         OptionRange("Repetitions","reps",2,1..12)
@@ -165,15 +167,48 @@ fun clock(seconds:Long)="%02d:%02d".format(seconds/60,seconds%60)
 @Composable fun MainActivity.Sleep(){
     val n=player
     val remaining by n.timer.collectAsStateWithLifecycle()
-    var custom by rememberSaveable {mutableStateOf(n.p.num("duration",30).toString())}
-    Panel {
-        Text(if(remaining>0) clock(remaining) else "Off",fontSize=54.sp,fontFamily=FontFamily.Serif,color=colors.primary)
-        Hint("The timer keeps counting during pauses. Playback stops when it reaches zero.")
-        listOf(15,30,45,60,90).forEach { minutes -> Link(icons.Timer,"$minutes minutes"){n.sleep(minutes)} }
-        OutlinedTextField(custom,{custom=it.filter(Char::isDigit).take(4)},singleLine=true,label={Text("Custom minutes · 1–1440")})
-        Row {
-            Button({n.sleep(custom.toInt())},enabled=custom.toIntOrNull() in 1..1440){Text("Set timer")}
-            TextButton({n.sleep(0)},enabled=remaining>0){Text("Turn off")}
+    var custom by rememberSaveable {mutableStateOf(n.p.num("duration",15).toString())}
+    Panel(bottomPadding=90.dp) {
+        Column(Modifier.fillMaxWidth().padding(top=20.dp),horizontalAlignment=Alignment.CenterHorizontally,
+            verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Text("Sleep timer",fontWeight=FontWeight.SemiBold,fontSize=24.sp)
+            Hint("Stop narration after")
+            Row(Modifier.padding(vertical=16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){
+                OutlinedIconButton({custom=((custom.toIntOrNull() ?: 15)-5).coerceAtLeast(1).toString()}){
+                    Icon(icons.Remove,"Five fewer minutes")
+                }
+                Column(Modifier.width(104.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                    OutlinedTextField(custom,{custom=it.filter(Char::isDigit).take(4)},singleLine=true,
+                        textStyle=androidx.compose.ui.text.TextStyle(fontSize=36.sp,textAlign=TextAlign.Center,color=colors.onSurface),
+                        keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Number),
+                        modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(8.dp))
+                    Hint("minutes")
+                }
+                OutlinedIconButton({custom=((custom.toIntOrNull() ?: 15)+5).coerceAtMost(1440).toString()}){
+                    Icon(icons.Add,"Five more minutes")
+                }
+            }
+            listOf(listOf(15,30,45),listOf(60,90,0)).forEach {values ->
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    values.forEach {minutes ->
+                        OutlinedButton(onClick={if(minutes>0) custom=minutes.toString();n.sleep(minutes)},modifier=Modifier.weight(1f),
+                            shape=RoundedCornerShape(8.dp),contentPadding=PaddingValues(horizontal=2.dp,vertical=9.dp)){
+                            Text(if(minutes==0) "Off" else "$minutes min",fontSize=12.sp)
+                        }
+                    }
+                }
+            }
+            Button({n.sleep(custom.toInt())},enabled=custom.toIntOrNull() in 1..1440,
+                modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(9.dp)){Text("Start timer")}
+            Surface(shape=RoundedCornerShape(10.dp),border=BorderStroke(1.dp,colors.outline),color=colors.surface,
+                modifier=Modifier.fillMaxWidth().padding(top=13.dp)){
+                Column(Modifier.padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(9.dp)){
+                    Row(verticalAlignment=Alignment.CenterVertically){Icon(icons.Bedtime,null,Modifier.size(17.dp));Spacer(Modifier.width(6.dp));Hint("Time remaining")}
+                    Text(if(remaining>0) clock(remaining) else "Off",fontSize=26.sp,fontWeight=FontWeight.Medium)
+                    TextButton({n.sleep(0)},enabled=remaining>0){Text("Turn off")}
+                }
+            }
+            Hint("The timer continues during pauses.")
         }
     }
 }

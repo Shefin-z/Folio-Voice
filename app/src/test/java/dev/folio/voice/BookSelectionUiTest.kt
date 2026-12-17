@@ -1,6 +1,8 @@
 package dev.folio.voice
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -32,7 +34,11 @@ class BookSelectionUiTest {
         ui.onNodeWithContentDescription("Read First manual book").performScrollTo().performClick()
         ui.waitUntil(10000){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10));a.app.player.state.value.book?.id==ids[0]}
         assertTrue(a.app.player.state.value.lines.first().contains("First"))
-        ui.onNodeWithText("Another line.").performClick()
+        val paragraph=ui.onNodeWithText("First document. Another line.")
+        val textLayouts=mutableListOf<TextLayoutResult>()
+        paragraph.performSemanticsAction(SemanticsActions.GetTextLayoutResult){it(textLayouts)}
+        val tap=textLayouts.single().getBoundingBox("First document. ".length+2).center
+        paragraph.performTouchInput {click(tap)}
         ui.waitUntil(10000){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10));a.app.player.state.value.pos==1}
         ui.onNodeWithContentDescription("Library").performClick()
         ui.onNodeWithContentDescription("Read Second manual book").performScrollTo().performClick()
@@ -47,13 +53,29 @@ class BookSelectionUiTest {
         ui.onNodeWithText("Try a story").performClick()
         ui.waitUntil(10000){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10));a.app.player.state.value.chapters.size>1}
         val chapters=a.app.player.state.value.chapters
+        ui.onNodeWithContentDescription("Play").assertExists()
+        ui.onNodeWithContentDescription("Next sentence").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Narration").assertExists()
+        ui.onNodeWithText("Cover").performClick()
+        ui.onNodeWithText("Continue reading").performClick()
+        ui.runOnUiThread {a.app.player.seek(chapters[0].start+1)}
+        ui.waitUntil(10000){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10));a.app.player.state.value.index==1}
         ui.runOnUiThread {a.nav(Page.Contents)}
         ui.onNode(hasText(chapters.first().title) and hasText("Currently reading")).assertIsSelected()
+        ui.onNode(hasText(chapters.first().title) and hasText("${100/chapters.first().size}% read")).assertExists()
+        ui.onNode(hasText(chapters[1].title) and hasText("0% read")).assertExists()
         ui.onNodeWithText(chapters[1].title).performClick()
         ui.waitUntil(10000){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10));a.app.player.state.value.chapter?.start==chapters[1].start}
         ui.runOnUiThread {a.nav(Page.Contents)}
         ui.onNode(hasText(chapters[1].title) and hasText("Currently reading")).assertIsSelected()
         ui.onNodeWithText(chapters.first().title).assertIsNotSelected()
+        ui.onNode(hasText(chapters.first().title) and hasText("${100/chapters.first().size}% read")).assertExists()
+        ui.onNodeWithText("Read").performClick()
+        // Test the actual horizontal gesture against the reader, away from the play button.
+        ui.onRoot().performTouchInput {
+            swipe(start=center.copy(x=width*.8f),end=center.copy(x=width*.2f),durationMillis=300)
+        }
+        ui.waitUntil(5000){a.screen==Page.Sleep}
     }
     @Test fun folderImportOnlyImportsCheckedBooks(){
         val a=ui.activity
