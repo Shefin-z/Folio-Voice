@@ -120,6 +120,7 @@ class Speech(private val app:Folio){
         },pkg.ifBlank { null })
     }
     suspend fun configure(tag:String,p:Options) {
+        if(engine==null) init(p["engine"].orEmpty())
         val data=withTimeoutOrNull(18000){catalog.first { !it.loading }} ?: error("Engine timed out. Try reloading voices.")
         data.error?.let { error(it) }
         val t=engine ?: error("Reload voices")

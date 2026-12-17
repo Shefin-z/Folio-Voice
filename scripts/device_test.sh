@@ -16,4 +16,4 @@ sleep 10
 adb shell settings put secure tts_default_synth com.reecedunn.espeak
 adb shell svc wifi disable
 adb shell svc data disable
-./gradlew connectedDebugAndroidTest --stacktrace
+./gradlew connectedDebugAndroidTest --stacktrace "-Pandroid.testInstrumentationRunnerArguments.screenOffSeconds=${SCREEN_OFF_SECONDS:-24}"

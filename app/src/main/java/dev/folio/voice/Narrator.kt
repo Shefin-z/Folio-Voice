@@ -113,12 +113,13 @@ class Narrator(val app:Folio) {
     }
     fun open(id:String,play:Boolean=false,at:Int?=null) {
         if(r.book?.id==id && at==null && !r.loading){
-            if(play) play() else if(r.playing) pause()
+            if(play) play()
             return
         }
         opening?.cancel()
         prepared?.task?.cancel();prepared=null
-        stop()
+        pause()
+        service?.finishPlayback(releaseEngine=false)
         r=Reading(loading=true)
         opening=app.scope.launch {
             try {
@@ -165,6 +166,13 @@ class Narrator(val app:Folio) {
     fun stop(){
         pause(); service?.finishPlayback()
     }
+    fun releaseIdleResources(){
+        if(r.playing || job?.isActive==true) return
+        prepared?.task?.cancel()
+        prepared=null
+        chapterCache.clear()
+        speech.shutdown()
+    }
     fun toggle(){ if(r.playing) pause() else play() }
     fun play(){
         if(r.book==null || r.playing) return
@@ -188,7 +196,7 @@ class Narrator(val app:Folio) {
                 if(target==null){
                     val any=r.chapters.any { !it.excluded }
                     if(any) save(true)
-                    pause()
+                    stop()
                     if(!any) fail("Include a chapter in Contents first.")
                     break
                 }
@@ -325,7 +333,7 @@ class Narrator(val app:Folio) {
         val end=SystemClock.elapsedRealtime()+minutes*60000L
         countdown=app.scope.launch {
             while(timer.value>0){
-                delay(500)
+                delay(1000)
                 timer.value=((end-SystemClock.elapsedRealtime()+999)/1000).coerceAtLeast(0)
             }
             stop()

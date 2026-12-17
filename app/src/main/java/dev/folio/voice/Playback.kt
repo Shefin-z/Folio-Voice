@@ -21,7 +21,7 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
     private val session by lazy { MediaSession(this,"Folio") }
     private val launch by lazy { PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java).putExtra("reader",true),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }
-    private val wake by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"folio:narration") }
+    private val wake by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"folio:narration").apply { setReferenceCounted(false) } }
     private var resume=false
     private var transient=false
     private var foreground=false
@@ -35,8 +35,9 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
                 when(change){
                     AudioManager.AUDIOFOCUS_GAIN -> if(resume){ resume=false; player.play() }
                     AudioManager.AUDIOFOCUS_LOSS -> player.pause()
-                    else -> if(player.state.value.playing){
-                        transient=true; player.pause(); transient=false; resume=true
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if(player.state.value.playing){
+                        transient=true
+                        try { player.pause(); resume=true } finally { transient=false }
                     }
                 }
             }.build()
@@ -109,7 +110,7 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
                     awake?.cancel()
                     awake=scope.launch {
                         while(isActive){
-                            if(wake.isHeld) wake.release()
+                            // Renew a non-reference-counted lock without a gap during long books.
                             wake.acquire(3600000L)
                             delay(3300000L)
                         }
@@ -117,7 +118,8 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
                     player.begin()
                 } else { player.pause(); player.fail("Audio focus unavailable") }
             }
-            "toggle" -> player.toggle()
+            "play" -> player.play()
+            "pause" -> player.pause()
             "prev" -> player.step(-1)
             "next" -> player.step(1)
             "stop" -> player.stop()
@@ -125,6 +127,7 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
         return START_NOT_STICKY
     }
     fun isForegroundPlayback()=foreground
+    internal fun holdsPlaybackLock()=wake.isHeld
 
     private var lastPlaybackState:Triple<String,Long,Boolean>?=null
     private var metadataBook: Book? = null
@@ -164,7 +167,7 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
             .setContentTitle(r.book?.title ?: "Folio Voice").setContentText(r.chapter?.title).setSubText(r.book?.author)
             .setOnlyAlertOnce(true).setOngoing(r.playing).setCategory(Notification.CATEGORY_TRANSPORT)
             .addAction(action(android.R.drawable.ic_media_previous,"Previous","prev"))
-            .addAction(if(r.playing) action(android.R.drawable.ic_media_pause,"Pause","toggle") else action(android.R.drawable.ic_media_play,"Play","toggle"))
+            .addAction(if(r.playing) action(android.R.drawable.ic_media_pause,"Pause","pause") else action(android.R.drawable.ic_media_play,"Play","play"))
             .addAction(action(android.R.drawable.ic_media_next,"Next","next"))
             .addAction(action(android.R.drawable.ic_menu_close_clear_cancel,"Stop","stop"))
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0,1,2)).build()
@@ -172,15 +175,21 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
     fun paused(){
         awake?.cancel()
         if(wake.isHeld) wake.release()
-        if(!transient){resume=false; audio.abandonAudioFocusRequest(focus)}
+        // Keep the existing foreground session through a call. A new service
+        // launch from the background may be denied after the interruption.
+        if(transient) return
+        resume=false
+        audio.abandonAudioFocusRequest(focus)
         if(foreground){ stopForeground(STOP_FOREGROUND_DETACH); foreground=false }
         if(hasNotice){
             dismissal?.cancel()
-            dismissal=scope.launch { delay(600000); finishPlayback() }
+            dismissal=scope.launch { delay(600000); if(!player.state.value.playing) finishPlayback() }
         }
     }
-    fun finishPlayback(){
+    fun finishPlayback(releaseEngine:Boolean=true){
         dismissal?.cancel()
+        resume=false
+        if(releaseEngine && !player.state.value.playing) player.releaseIdleResources()
         hasNotice=false
         notifications.cancel(7)
         session.isActive=false

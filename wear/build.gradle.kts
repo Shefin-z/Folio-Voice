@@ -11,9 +11,17 @@ android {
         applicationId = "dev.folio.voice"
         minSdk = 29
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.0.5"
+        versionCode = 13
+        versionName = "1.0.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            if (providers.gradleProperty("folioUpdate").isPresent) signingConfig = signingConfigs.getByName("debug")
+        }
     }
     buildFeatures { compose = true }
     compileOptions {

@@ -58,6 +58,67 @@ class DeviceReaderTest {
             assertNotNull(back);back.click()
         }
     }
+    @Test fun narrationWhileBackgroundedAndScreenOff(){
+        val id=importBook(fixture("Long"))
+        startLibrary()
+        val player=app.player
+        instrument.runOnMainSync {player.changeEngine("com.reecedunn.espeak")}
+        waitFor("Engine did not initialize"){!player.speech.catalog.value.loading}
+        runBlocking {app.set("language","en-US").join();app.set("speed.en-US",140).join()}
+        scenario!!.onActivity {it.open(id,play=true)}
+        waitFor("Speech never started",45){player.state.value.pos>0 && player.state.value.playing}
+        val notice=app.getSystemService(android.app.NotificationManager::class.java)
+        fun notification()=notice.activeNotifications.firstOrNull {it.id==7}?.notification
+        waitFor("Missing media controls"){notification()?.actions?.size==4}
+        val token=notification()!!.extras.getParcelable<android.media.session.MediaSession.Token>(android.app.Notification.EXTRA_MEDIA_SESSION)
+        val controls=android.media.session.MediaController(app,requireNotNull(token)).transportControls
+        fun advance(){
+            val before=player.state.value.pos
+            waitFor("Speech stalled at $before",30){player.state.value.pos>before && player.state.value.playing}
+            assertNull(player.state.value.error)
+        }
+        scenario!!.onActivity {it.nav(Page.Library)}
+        advance()
+        device.pressHome()
+        device.executeShellCommand("am start -W -a android.settings.SETTINGS")
+        assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings")),10000))
+        advance()
+        val power=app.getSystemService(PowerManager::class.java)
+        val seconds=InstrumentationRegistry.getArguments().getString("screenOffSeconds")?.toInt() ?: 24
+        try {
+            device.sleep()
+            waitFor("Display remained on"){!power.isInteractive}
+            val start=SystemClock.elapsedRealtime()
+            var last=player.state.value.pos
+            var sample=0
+            do {
+                SystemClock.sleep(12000)
+                val current=player.state.value
+                assertFalse("Display woke during narration",power.isInteractive)
+                assertTrue("Background narration stalled at $last: "+current.error,current.playing && current.pos>last)
+                assertTrue(player.service?.isForegroundPlayback()==true)
+                assertTrue(player.service?.holdsPlaybackLock()==true)
+                if(sample++%5==0) {
+                    val locked=app.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+                    println("Display off elapsedMs=${SystemClock.elapsedRealtime()-start} pos=${current.pos} locked=$locked pssKiB=${Debug.getPss()} cpuMs=${android.os.Process.getElapsedCpuTime()}")
+                }
+                last=current.pos
+            } while(SystemClock.elapsedRealtime()-start<seconds*1000L)
+            controls.pause()
+            waitFor("Media pause failed"){!player.state.value.playing && player.service?.holdsPlaybackLock()==false}
+            val paused=player.state.value.pos
+            SystemClock.sleep(1500)
+            assertEquals(paused,player.state.value.pos)
+            controls.play()
+            advance()
+            notification()!!.actions.last().actionIntent.send()
+            waitFor("Stop left active playback"){!player.state.value.playing && player.service==null && notification()==null}
+            runBlocking {app.progressWriter.flush();assertEquals(player.state.value.pos,app.dao.book(id)!!.pos)}
+        } finally {
+            device.wakeUp()
+            device.executeShellCommand("wm dismiss-keyguard")
+        }
+    }
     @Test fun actionViewImportAndRealOfflineTtsAdvanceSentences(){
         val uri=fixture("Speech")
         scenario=ActivityScenario.launch(Intent(instrument.targetContext,MainActivity::class.java)

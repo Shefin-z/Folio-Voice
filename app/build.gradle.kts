@@ -11,9 +11,25 @@ android {
         applicationId = "dev.folio.voice"
         minSdk = 29
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.0.5"
+        versionCode = 12
+        versionName = "1.0.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    buildTypes {
+        release {
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Opt in only for sideload updates signed with the existing installation key.
+            if (providers.gradleProperty("folioUpdate").isPresent) signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    splits.abi {
+        isEnable = providers.gradleProperty("folioSplit").isPresent
+        reset()
+        include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+        isUniversalApk = true
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     buildFeatures { compose = true }
