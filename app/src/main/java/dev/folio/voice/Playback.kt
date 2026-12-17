@@ -29,6 +29,7 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
     private var dismissal:Job?=null
     private var awake:Job?=null
     private var routing:Job?=null
+    private var callRecovery:Job?=null
     private val monitor by lazy {
         InterruptionMonitor(audio,mainExecutor,
             onCall={active -> interruptions.mode(active);syncInterruption()},
@@ -41,18 +42,38 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
             try {player.pause()} finally {transient=false}
         } else if(interruptions.takeResume()) player.play()
     }
+    private fun regainedFocus(){
+        callRecovery?.cancel()
+        interruptions.focus(true)
+        interruptions.mode(callMode(audio.mode))
+        if(Build.VERSION.SDK_INT<31 && interruptions.blocked){
+            // Older Android has no mode listener. Telecom can return focus a few
+            // milliseconds before it clears MODE_RINGTONE. Only retry during
+            // that handoff, never continuously during a call or while reading.
+            callRecovery=scope.launch {
+                repeat(12){
+                    delay(250)
+                    if(!callMode(audio.mode)){
+                        interruptions.mode(false)
+                        syncInterruption()
+                        return@launch
+                    }
+                }
+                // A call is still active. Leave the user in control.
+                player.pause()
+            }
+        }
+        syncInterruption()
+    }
     private val focus by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(speechAudio).setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener { change ->
                 if(foreground) when(change){
-                    AudioManager.AUDIOFOCUS_GAIN -> {
-                        interruptions.focus(true)
-                        if(Build.VERSION.SDK_INT>=31) interruptions.mode(callMode(audio.mode))
-                        syncInterruption()
-                    }
+                    AudioManager.AUDIOFOCUS_GAIN -> regainedFocus()
                     AudioManager.AUDIOFOCUS_LOSS -> player.pause()
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                        callRecovery?.cancel()
                         interruptions.focus(false)
                         syncInterruption()
                     }
@@ -125,6 +146,7 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
                 if(!r.playing) paused()
                 else if(callMode(audio.mode)) player.pause()
                 else if(audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    callRecovery?.cancel()
                     interruptions.reset()
                     monitor.start()
                     awake?.cancel()
@@ -219,6 +241,7 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0,1,2)).build()
     }
     fun paused(){
+        callRecovery?.cancel()
         routing?.cancel()
         awake?.cancel()
         if(wake.isHeld) wake.release()

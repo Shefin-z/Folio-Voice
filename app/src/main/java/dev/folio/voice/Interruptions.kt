@@ -26,10 +26,13 @@ internal class InterruptionGate {
     fun reset(){call=false;lost=false;requested=false}
 }
 
-internal fun callMode(mode:Int)=mode==AudioManager.MODE_RINGTONE ||
-    mode==AudioManager.MODE_IN_CALL || mode==AudioManager.MODE_IN_COMMUNICATION ||
-    (Build.VERSION.SDK_INT>=30 && mode==AudioManager.MODE_CALL_SCREENING) ||
-    (Build.VERSION.SDK_INT>=33 && (mode==AudioManager.MODE_CALL_REDIRECT || mode==AudioManager.MODE_COMMUNICATION_REDIRECT))
+internal fun callMode(mode:Int):Boolean {
+    if(Build.VERSION.SDK_INT>=33 && (mode==AudioManager.MODE_CALL_REDIRECT ||
+        mode==AudioManager.MODE_COMMUNICATION_REDIRECT)) return true
+    if(Build.VERSION.SDK_INT>=30 && mode==AudioManager.MODE_CALL_SCREENING) return true
+    return mode==AudioManager.MODE_RINGTONE || mode==AudioManager.MODE_IN_CALL ||
+        mode==AudioManager.MODE_IN_COMMUNICATION
+}
 
 // Android provides anonymized attributes here. No app list or call data is needed.
 internal fun competingMedia(tracks:List<AudioAttributes>):Boolean {
