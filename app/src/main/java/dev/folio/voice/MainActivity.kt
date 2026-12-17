@@ -23,6 +23,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -158,6 +161,13 @@ val player @Composable get()=activity.app.player
 val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
 @Composable fun Action(icon:ImageVector,label:String,enabled:Boolean=true,click:()->Unit) {
     IconButton(onClick=click,enabled=enabled){Icon(icon,label)}
+}
+@Composable fun FolioProgress(progress:Float,modifier:Modifier=Modifier,track:Color=colors.surfaceVariant) {
+    val amount=progress.coerceIn(0f,1f)
+    Box(modifier.height(3.dp).clip(RoundedCornerShape(2.dp)).background(track)
+        .semantics {progressBarRangeInfo=ProgressBarRangeInfo(amount,0f..1f)}){
+        Box(Modifier.fillMaxWidth(amount).fillMaxHeight().background(colors.primary))
+    }
 }
 @Composable fun Label(text:String){
     Text(text.uppercase(),fontSize=11.sp,letterSpacing=1.6.sp,fontWeight=FontWeight.Bold,color=colors.primary,modifier=Modifier.padding(vertical=8.dp))

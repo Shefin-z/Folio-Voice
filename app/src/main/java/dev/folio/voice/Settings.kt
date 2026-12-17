@@ -49,6 +49,7 @@ import java.util.Locale
         Link(icons.School,"Learn mode"){nav(Page.Learn)}
         Link(icons.Bedtime,"Sleep timer"){nav(Page.Sleep)}
         Link(icons.Equalizer,"Equalizer"){nav(Page.Audio)}
+        Link(icons.Bookmarks,"Bookmarks"){nav(Page.Marks)}
         Label("Headphones")
         Toggle("Play on Bluetooth connection",p.on("autoPlay")){bluetooth("autoPlay",it)}
         Toggle("Stop on Bluetooth disconnect",p.on("autoStop",true)){bluetooth("autoStop",it)}

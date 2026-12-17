@@ -176,8 +176,7 @@ The river opened like a book. Somewhere beyond the last row of houses, a shore o
                             }
                             IconButton({remove=b},modifier=Modifier.size(32.dp)){Icon(icons.MoreVert,"Book details",Modifier.size(20.dp))}
                         }
-                        LinearProgressIndicator(progress={pct/100f},modifier=Modifier.fillMaxWidth().height(3.dp),
-                            trackColor=colors.surfaceVariant)
+                        FolioProgress(pct/100f,Modifier.fillMaxWidth())
                     }
                 }
             }

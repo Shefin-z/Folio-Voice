@@ -108,29 +108,34 @@ import androidx.core.content.ContextCompat
                     }.graphicsLayer(scaleX=zoom,scaleY=zoom,translationX=offset.x,translationY=offset.y))
                 }
             } else key(book.id,chapter.start){
-                val paragraphs=remember(r.lines){r.lines.chunked(3)}
-                val list=rememberLazyListState((r.index/3+1).coerceAtMost(paragraphs.size))
+                val titleLine=r.lines.firstOrNull()?.trim()==chapter.title.trim()
+                val paragraphs=remember(r.lines,titleLine){
+                    if(titleLine) listOf(r.lines.take(1))+r.lines.drop(1).chunked(3) else r.lines.chunked(3)
+                }
+                val group=if(titleLine && r.index>0) 1+(r.index-1)/3 else if(titleLine) 0 else r.index/3
+                val list=rememberLazyListState((group+1).coerceAtMost(paragraphs.size))
                 val follow=p.on("scroll",true)
                 val font=p.num("font",17)
                 val fontFamily=if(p.on("sans",true)) FontFamily.SansSerif else FontFamily.Serif
                 val spacing=p.num("line",145)
                 val paragraphGap=p.num("gap",14)
-                LaunchedEffect(r.index/3,follow){
-                    val item=r.index/3+1
+                LaunchedEffect(group,follow){
+                    val item=group+1
                     if(follow && list.layoutInfo.visibleItemsInfo.none {it.index==item})
                         list.scrollToItem(item)
                 }
                 LazyColumn(Modifier.widthIn(max=760.dp).fillMaxSize(),state=list,
                     contentPadding=PaddingValues(start=15.dp,end=15.dp,top=20.dp,bottom=88.dp)){
                     item {
-                        if(r.lines.firstOrNull()?.trim()!=chapter.title.trim()){
+                        if(!titleLine){
                             Text(chapter.title,Modifier.padding(bottom=18.dp),fontSize=20.sp,fontWeight=FontWeight.SemiBold,color=ink)
                         }
                     }
                     itemsIndexed(paragraphs,key={i,_->i}){i,lines ->
-                        val start=chapter.start+i*3
+                        val start=chapter.start+if(titleLine && i>0) 1+(i-1)*3 else i*3
+                        val heading=titleLine && i==0
                         ReadingParagraph(lines,start,r.pos,highlight,ink,p.on("highlight",true),
-                            follow,font,fontFamily,spacing,paragraphGap,
+                            follow,if(heading) 20 else font,fontFamily,spacing,if(heading) 18 else paragraphGap,heading,
                             onSelect={n.seek(it)},onLongPress={selected=it})
                     }
                     if(canNext) item {TextButton({n.chapter(1)}){Text("Next chapter →")}}
@@ -153,7 +158,7 @@ import androidx.core.content.ContextCompat
 @OptIn(ExperimentalFoundationApi::class)
 @Composable private fun ReadingParagraph(
     lines:List<String>,start:Int,position:Int,highlight:Color,ink:Color,showHighlight:Boolean,
-    follow:Boolean,font:Int,family:FontFamily,spacing:Int,gap:Int,onSelect:(Int)->Unit,onLongPress:(Int)->Unit
+    follow:Boolean,font:Int,family:FontFamily,spacing:Int,gap:Int,heading:Boolean,onSelect:(Int)->Unit,onLongPress:(Int)->Unit
 ){
     val displayed=remember(lines){lines.map {it.ifBlank {"No text detected on this page. Open the original PDF from the menu."}}}
     val starts=remember(displayed){
@@ -202,7 +207,8 @@ import androidx.core.content.ContextCompat
                     CustomAccessibilityAction("Read sentence ${start+i+1}"){select(start+i);true}
                 }
             },
-        fontFamily=family,fontSize=font.sp,lineHeight=(font*spacing/100f).sp,color=ink,
+        fontFamily=family,fontSize=font.sp,letterSpacing=0.sp,lineHeight=(font*spacing/100f).sp,color=ink,
+        fontWeight=if(heading) FontWeight.SemiBold else FontWeight.Normal,
         onTextLayout={layout=it})
 }
 
@@ -215,7 +221,7 @@ import androidx.core.content.ContextCompat
         Text(b.title,fontFamily=FontFamily.Serif,fontWeight=FontWeight.SemiBold,fontSize=23.sp,textAlign=TextAlign.Center)
         if(b.author.isNotBlank()) Hint(b.author)
         Hint("${r.chapters.size} chapters · ${(r.progress*100).toInt()}% complete")
-        LinearProgressIndicator(progress={r.progress},modifier=Modifier.fillMaxWidth(.8f))
+        FolioProgress(r.progress,Modifier.fillMaxWidth(.8f))
         Button({nav(Page.Reader)},shape=RoundedCornerShape(9.dp)){Text("Continue reading");Spacer(Modifier.width(8.dp));Icon(Icons.AutoMirrored.Filled.ArrowForward,null,Modifier.size(18.dp))}
     }
 }
@@ -247,7 +253,7 @@ import androidx.core.content.ContextCompat
                     if(book.author.isNotBlank()) Text(book.author,color=colors.onSurfaceVariant,fontSize=12.sp)
                     Text("${(r.progress*100).toInt()}% of book read · $completed of ${r.chapters.size} chapters complete",
                         color=colors.primary,fontSize=11.sp,lineHeight=15.sp)
-                    LinearProgressIndicator(progress={r.progress},modifier=Modifier.fillMaxWidth().height(3.dp))
+                    FolioProgress(r.progress,Modifier.fillMaxWidth())
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top=20.dp,bottom=10.dp),horizontalArrangement=Arrangement.SpaceBetween){
@@ -269,9 +275,8 @@ import androidx.core.content.ContextCompat
                     if(current) Text("Currently reading",color=colors.primary,fontWeight=FontWeight.SemiBold,fontSize=11.sp)
                     Text(c.title,fontWeight=FontWeight.SemiBold,fontSize=14.sp,lineHeight=19.sp)
                     Text("$pct% read"+if(count==c.size) " · Completed" else "",fontSize=11.sp,color=colors.onSurfaceVariant)
-                    LinearProgressIndicator(progress={count.toFloat()/c.size.coerceAtLeast(1)},
-                        modifier=Modifier.fillMaxWidth().height(3.dp),
-                        trackColor=if(current) Color.White.copy(alpha=.16f) else colors.surfaceVariant)
+                    FolioProgress(count.toFloat()/c.size.coerceAtLeast(1),Modifier.fillMaxWidth(),
+                        track=if(current) Color.White.copy(alpha=.16f) else colors.surfaceVariant)
                 }
                 Checkbox(!c.excluded,{n.include(c,it)})
             }
