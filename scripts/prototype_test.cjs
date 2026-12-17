@@ -15,18 +15,19 @@ const server=http.createServer((req,res)=>{const file=path.join(root,req.url.spl
  try{
  const p=await browser.newPage({viewport:{width:1440,height:1030},acceptDownloads:true});const errors=[];p.on('pageerror',e=>errors.push(e.message));
  await p.addInitScript(()=>{
-  window.__spoken=[];window.__cancelled=0;
+  window.__spoken=[];window.__cancelled=0;window.__speechDelay=10;
   window.SpeechSynthesisUtterance=class{constructor(text){this.text=text}};
-  Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[{name:'Local test',voiceURI:'local-test',lang:'en-US',localService:true},{name:'Network test',voiceURI:'remote',lang:'en-US',localService:false}],cancel(){window.__cancelled++},speak(u){window.__spoken.push({text:u.text,rate:u.rate,pitch:u.pitch});setTimeout(()=>u.onend?.(),10)}}});
+  Object.defineProperty(window,'speechSynthesis',{value:{getVoices:()=>[{name:'Local test',voiceURI:'local-test',lang:'en-US',localService:true},{name:'Network test',voiceURI:'remote',lang:'en-US',localService:false}],cancel(){window.__cancelled++},speak(u){window.__spoken.push({text:u.text,rate:u.rate,pitch:u.pitch});setTimeout(()=>u.onend?.(),window.__speechDelay)}}});
  });
  await p.clock.install();
  await p.goto(`http://127.0.0.1:${server.address().port}/`);
  const action=async cmd=>{
-  let target=p.locator(`[data-action="${cmd}"]`).first();
+  let target=p.locator(`[data-action="${cmd}"]:visible`).first();
+  if(['next','prev'].includes(cmd)&&await target.count()===0){await p.locator('[data-action="reader-menu"]').click();target=p.locator(`[data-action="${cmd}"]:visible`).first();}
   if(cmd.startsWith('nav:')&&await target.count()===0){
    const back=p.locator('[data-action="nav:library"]').first();if(await back.count())await back.click();
    if(cmd==='nav:reader'){await p.locator('[data-action="open:ferry"]').first().click();return}
-   target=p.locator(`[data-action="${cmd}"]`).first();
+   target=p.locator(`[data-action="${cmd}"]:visible`).first();
    if(await target.count()===0)await p.locator('[data-action="nav:settings"]').first().click();
   }
   await target.click();
@@ -34,7 +35,8 @@ const server=http.createServer((req,res)=>{const file=path.join(root,req.url.spl
  const check=async(name,fn)=>{await fn();results.push({name,result:'passed'});console.log('PASS',name)};
  await check('Library search and sorting',async()=>{await p.getByRole('searchbox').fill('attention');assert.equal(await p.locator('.book-row').count(),1);await p.getByRole('searchbox').fill('');await p.getByLabel('Sort library').selectOption('title');assert.equal(await p.locator('.book-row').count(),2)});
  await p.screenshot({path:path.join(output,'desktop.png'),fullPage:true});
- await check('Reader, sentence navigation and chapters',async()=>{await action('open:ferry');await action('sentence:2');await action('next');assert.equal(await p.locator('[aria-current=true]').getAttribute('data-action'),'sentence:3');await action('prev');await action('nav:contents');await p.getByLabel('Include A crossing').uncheck();await action('chapter:2');assert.match(await p.locator('.chapter-title').innerText(),/new shore/);await action('nav:contents');await action('chapter:0')});
+ await check('Reader, sentence navigation and chapters',async()=>{await action('open:ferry');await action('sentence:2');await action('next');assert.equal(await p.locator('[aria-current=true]').getAttribute('data-action'),'sentence:3');await action('prev');await action('nav:contents');assert.match(await p.locator('.chapter-row.active .chapter-progress-text').innerText(),/25% read/);
+ await p.getByLabel('Include A crossing').uncheck();await action('chapter:2');assert.match(await p.locator('.chapter-title').innerText(),/new shore/);await action('nav:contents');assert.match(await p.locator('[data-chapter-index="1"] .chapter-progress-text').innerText(),/^0% read/);await action('chapter:0')});
  await check('Bookmarks create, edit and jump',async()=>{await action('bookmark');await p.locator('#mark-note').fill('A saved moment');await action('mark-save:-1');await action('nav:marks');assert.match(await p.locator('.mark-row').innerText(),/saved moment/);await action('mark-edit:0');await p.locator('#mark-note').fill('Changed note');await action('mark-save:0');await action('mark-open:0');assert.equal(await p.locator('.sentence.current').count(),1)});
  await check('Appearance and persistent settings',async()=>{await action('nav:appearance');await p.locator('[data-setting=dark]').check();await p.locator('[data-setting=sepia]').check();await p.locator('[data-setting=font]').fill('26');await p.locator('[data-setting=font]').dispatchEvent('change');assert(await p.locator('.device').evaluate(el=>el.classList.contains('dark')));await p.reload();await action('nav:appearance');assert.equal(await p.locator('[data-setting=font]').inputValue(),'26');await p.locator('[data-setting=dark]').uncheck();await p.locator('[data-setting=sepia]').uncheck()});
  await check('Pronunciation matching, validation and persistence',async()=>{await action('nav:rules');await action('rule-new');await p.locator('#rule-pattern').fill('Mina');await p.locator('#rule-replace').fill('Meena');await action('rule-test');assert.match(await p.locator('#rule-result').innerText(),/Meena/);await action('rule-save:-1');await action('rule-new');await p.locator('#rule-pattern').fill('[');await p.locator('#rule-regex').check();await action('rule-save:-1');assert(await p.locator('#dialog').evaluate(el=>el.open));await action('dialog-close');await p.reload();await action('nav:rules');assert.equal(await p.locator('.rule-detail').count(),1)});
@@ -55,7 +57,7 @@ const server=http.createServer((req,res)=>{const file=path.join(root,req.url.spl
   for(const screen of ['library','reader','contents','voice','appearance','marks','rules','sleep','learn','settings','notification']){await action('nav:'+screen);assert(await p.locator('#app').isVisible())}
   for(const width of [320,390,768,1440]){await p.setViewportSize({width,height:900});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth))}
  });
- await check('Redesigned reading tabs, active chapter and compact player',async()=>{
+ await check('Reading tabs, current chapter and floating play button',async()=>{
   await p.setViewportSize({width:390,height:844});
   await action('nav:library');await action('open:ferry');await action('nav:cover');
   assert.match(await p.locator('.cover-page').innerText(),/The Night Ferry/);
@@ -69,7 +71,18 @@ const server=http.createServer((req,res)=>{const file=path.join(root,req.url.spl
   });
   assert.equal(await p.locator('#app').getAttribute('data-page'),'sleep');
   const minutes=Number(await p.locator('#custom-minutes').inputValue());await action('timer-adjust:5');assert.equal(await p.locator('#custom-minutes').inputValue(),String(minutes+5));
-  await action('nav:reader');assert(await p.locator('.compact-player').evaluate(e=>e.offsetHeight<100));
+  await action('nav:reader');
+  assert.equal(await p.locator('.floating-player button').count(),1);
+  assert.equal(await p.locator('.player-row,.compact-player,.player-info').count(),0);
+  assert.equal(await p.locator('.floating-player').evaluate(e=>getComputedStyle(e).position),'absolute');
+  await p.evaluate(()=>window.__speechDelay=3000);
+  await action('toggle');
+  await p.locator('.floating-player .is-playing').waitFor();await p.waitForTimeout(160);
+  assert.equal(await p.locator('.floating-player button').getAttribute('aria-label'),'Pause');
+  assert(Number(await p.locator('.floating-player button').evaluate(e=>getComputedStyle(e).opacity))<0.6);
+  await action('toggle');
+  assert.equal(await p.locator('.floating-player button').getAttribute('aria-label'),'Play');
+  await p.evaluate(()=>window.__speechDelay=10);
   await p.locator('#app [data-action="nav:voice"]').first().click();await action('back');
   assert.equal(await p.locator('#app').getAttribute('data-page'),'reader');
  });
@@ -88,6 +101,16 @@ const server=http.createServer((req,res)=>{const file=path.join(root,req.url.spl
    assert.equal(await p.locator('.book-row').filter({hasText:'Selected book'}).count(),1);
    assert.equal(await p.locator('.book-row').filter({hasText:'Unselected book'}).count(),0);
   }finally{for(const name of fs.readdirSync(dir))fs.unlinkSync(path.join(dir,name));fs.rmdirSync(dir)}
+ });
+ await check('Completed chapter reaches 100 percent',async()=>{
+   await action('nav:library');await action('add');
+   await p.locator('#book-title').fill('Progress check');
+   await p.locator('#book-text').fill('First sentence. Last sentence.');
+   await action('add-text');await action('toggle');
+   await p.getByRole('button',{name:'Play',exact:true}).waitFor();
+   await action('nav:contents');
+   assert.match(await p.locator('.chapter-progress-text').innerText(),/100% read · Completed/);
+   assert.match(await p.locator('.total-progress').innerText(),/100% of book read/);
  });
  await check('No uncaught browser errors',async()=>assert.deepEqual(errors,[]));
  fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({tests:results.length,failures:0,results},null,2));
