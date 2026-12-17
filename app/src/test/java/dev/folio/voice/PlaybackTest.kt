@@ -12,11 +12,32 @@ import org.robolectric.annotation.*
 import org.robolectric.shadows.ShadowTextToSpeech
 import java.time.Duration
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @Implements(TextToSpeech::class)
 class EngineDouble:ShadowTextToSpeech(){
     var rate=0f
     var tone=0f
+    @Volatile var speakGate:CountDownLatch?=null
+    @Volatile var stopGate:CountDownLatch?=null
+    val speakEntered=CountDownLatch(1)
+    val stopEntered=CountDownLatch(1)
+    @Volatile var speakOnMain=false
+    @Volatile var stopOnMain=false
+
+    @Implementation override fun speak(text:CharSequence,queueMode:Int,params:android.os.Bundle?,utteranceId:String?):Int {
+        speakOnMain=Thread.currentThread()==Looper.getMainLooper().thread
+        speakEntered.countDown()
+        speakGate?.await(5,TimeUnit.SECONDS)
+        return super.speak(text,queueMode,params,utteranceId)
+    }
+    @Implementation override fun stop():Int {
+        stopOnMain=Thread.currentThread()==Looper.getMainLooper().thread
+        stopEntered.countDown()
+        stopGate?.await(5,TimeUnit.SECONDS)
+        return super.stop()
+    }
     @Implementation fun setSpeechRate(value:Float):Int {rate=value;return 0}
     @Implementation fun setPitch(value:Float):Int {tone=value;return 0}
     @Implementation fun getEngines():List<TextToSpeech.EngineInfo> = emptyList()
@@ -83,7 +104,50 @@ class PlaybackTest {
         assertEquals("A",engine.currentVoice.name)
         assertTrue(n.speech.catalog.value.warning.orEmpty().contains("unavailable"))
         n.speech.release()
-        assertTrue(engine.isShutdown)
+        until {engine.isShutdown}
+    }
+    @Test fun aSlowSpeechEngineDoesNotBlockPauseOrNavigation(){
+        val app=RuntimeEnvironment.getApplication() as Folio
+        val id=runBlocking(Dispatchers.IO){
+            app.settings.edit {it[stringPreferencesKey("language")]="en-US"}
+            app.importer.add(shared="First sentence. Second sentence. Third sentence.",name="Slow speech.txt")
+        }
+        ShadowTextToSpeech.addVoice(Voice("Local",Locale.US,Voice.QUALITY_NORMAL,Voice.LATENCY_NORMAL,false,emptySet()))
+        val n=app.player
+        n.open(id)
+        until {n.state.value.book?.id==id && ShadowTextToSpeech.getLastTextToSpeechInstance()!=null}
+        val engine=Shadows.shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance()) as EngineDouble
+        engine.onInitListener.onInit(0)
+        until {!n.speech.catalog.value.loading}
+        val slowSpeak=CountDownLatch(1)
+        val slowStop=CountDownLatch(1)
+        engine.speakGate=slowSpeak
+        engine.stopGate=slowStop
+        try {
+            n.play();n.begin()
+            until {engine.speakEntered.count==0L}
+            assertFalse("Speech request blocked Android's UI dispatcher",engine.speakOnMain)
+            assertEquals(1L,slowSpeak.count)
+            val started=System.nanoTime()
+            n.pause()
+            val elapsed=(System.nanoTime()-started)/1_000_000
+            assertFalse(n.state.value.playing)
+            assertTrue("Pause took ${elapsed}ms while synthesis was blocked",elapsed<500)
+            println("Pause request returned in ${elapsed} ms with speech engine deliberately blocked")
+            n.seek(2)
+            until {n.state.value.pos==2}
+            slowSpeak.countDown()
+            until {engine.stopEntered.count==0L}
+            assertFalse("Stop ran on Android's UI dispatcher",engine.stopOnMain)
+            assertEquals(1L,slowStop.count)
+            n.seek(1)
+            until {n.state.value.pos==1}
+            assertFalse(n.state.value.playing)
+        } finally {
+            slowSpeak.countDown();slowStop.countDown()
+            n.speech.release()
+            until {engine.isShutdown}
+        }
     }
     @Test fun automaticLanguageChoosesDownloadedDialect(){
         val online=Voice("online-au",Locale.forLanguageTag("en-AU"),Voice.QUALITY_NORMAL,Voice.LATENCY_NORMAL,true,emptySet())

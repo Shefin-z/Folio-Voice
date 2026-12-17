@@ -99,7 +99,9 @@ import kotlin.math.roundToInt
     val n=player
     val p=options
     val info by n.speech.catalog.collectAsStateWithLifecycle()
-    val tag=speechLanguage(reading.book?.lang.orEmpty(),p,info)
+    val bookLanguageFlow=remember(n){n.state.map {it.book?.lang.orEmpty()}.distinctUntilChanged()}
+    val bookLanguage by bookLanguageFlow.collectAsStateWithLifecycle(n.state.value.book?.lang.orEmpty())
+    val tag=remember(bookLanguage,p["language"],info){speechLanguage(bookLanguage,p,info)}
     val key="voice.${info.engine}.$tag"
     val voices=info.voices.filter { speechTag(it.locale.toLanguageTag())==tag && it.local() }
     fun change(name:String,value:String){ task { app.set(name,value).join();app.options.first {it[name]==value};n.refresh() } }

@@ -102,6 +102,18 @@ class DeviceReaderTest {
         waitFor("Speech did not resume after pausing the queue",45) {
             app.player.state.value.pos > pausedAt || app.player.state.value.done
         }
+        // Exercise the seek path repeatedly while the service is active.
+        val seekDuration=java.util.concurrent.atomic.AtomicLong()
+        instrument.runOnMainSync {
+            val start=SystemClock.elapsedRealtimeNanos()
+            app.player.seek(0,true)
+            app.player.seek(1,true)
+            seekDuration.set((SystemClock.elapsedRealtimeNanos()-start)/1_000_000)
+        }
+        assertTrue("Rapid seeks blocked the Android main dispatcher for ${seekDuration.get()} ms",seekDuration.get()<1000)
+        waitFor("Speech did not continue after rapid seeks",45){
+            app.player.state.value.pos>=1 && (app.player.state.value.playing || app.player.state.value.done)
+        }
         instrument.runOnMainSync {app.player.pause()}
     }
 }

@@ -48,10 +48,21 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import android.media.MediaPlayer
 import androidx.core.content.ContextCompat
 
+private data class TextFrame(
+    val book:Book?,val chapters:List<Chapter>,val lines:List<String>,
+    val pos:Int,val waiting:Boolean,val loading:Boolean
+){
+    val chapter get()=chapters.at(pos)
+    val index get()=pos-(chapter?.start ?: 0)
+}
+private fun Reading.textFrame()=TextFrame(book,chapters,lines,pos,waiting,loading)
+private class ParagraphLayout {var result:TextLayoutResult?=null}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun MainActivity.ReaderView(){
     val n=player
-    val r=reading
+    val textFlow=remember(n){n.state.map {it.textFrame()}.distinctUntilChanged()}
+    val r by textFlow.collectAsStateWithLifecycle(n.state.value.textFrame())
     val p=options
     val book=r.book
     val chapter=r.chapter
@@ -109,11 +120,9 @@ import androidx.core.content.ContextCompat
                 }
             } else key(book.id,chapter.start){
                 val titleLine=r.lines.firstOrNull()?.trim()==chapter.title.trim()
-                val paragraphs=remember(r.lines,titleLine){
-                    if(titleLine) listOf(r.lines.take(1))+r.lines.drop(1).chunked(3) else r.lines.chunked(3)
-                }
+                val paragraphCount=if(titleLine) 1+(r.lines.size-1+2)/3 else (r.lines.size+2)/3
                 val group=if(titleLine && r.index>0) 1+(r.index-1)/3 else if(titleLine) 0 else r.index/3
-                val list=rememberLazyListState((group+1).coerceAtMost(paragraphs.size))
+                val list=rememberLazyListState((group+1).coerceAtMost(paragraphCount))
                 val follow=p.on("scroll",true)
                 val font=p.num("font",17)
                 val fontFamily=if(p.on("sans",true)) FontFamily.SansSerif else FontFamily.Serif
@@ -131,10 +140,15 @@ import androidx.core.content.ContextCompat
                             Text(chapter.title,Modifier.padding(bottom=18.dp),fontSize=20.sp,fontWeight=FontWeight.SemiBold,color=ink)
                         }
                     }
-                    itemsIndexed(paragraphs,key={i,_->i}){i,lines ->
-                        val start=chapter.start+if(titleLine && i>0) 1+(i-1)*3 else i*3
+                    items(paragraphCount,key={it}){i ->
                         val heading=titleLine && i==0
-                        ReadingParagraph(lines,start,r.pos,highlight,ink,p.on("highlight",true),
+                        val offset=if(titleLine && i>0) 1+(i-1)*3 else i*3
+                        val lines=remember(r.lines,offset,heading){
+                            r.lines.subList(offset,minOf(r.lines.size,offset+if(heading) 1 else 3))
+                        }
+                        val start=chapter.start+offset
+                        val active=(r.pos-start).takeIf {it in lines.indices} ?: -1
+                        ReadingParagraph(lines,start,active,highlight,ink,p.on("highlight",true),
                             follow,if(heading) 20 else font,fontFamily,spacing,if(heading) 18 else paragraphGap,heading,
                             onSelect={n.seek(it)},onLongPress={selected=it})
                     }
@@ -157,7 +171,7 @@ import androidx.core.content.ContextCompat
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable private fun ReadingParagraph(
-    lines:List<String>,start:Int,position:Int,highlight:Color,ink:Color,showHighlight:Boolean,
+    lines:List<String>,start:Int,selected:Int,highlight:Color,ink:Color,showHighlight:Boolean,
     follow:Boolean,font:Int,family:FontFamily,spacing:Int,gap:Int,heading:Boolean,onSelect:(Int)->Unit,onLongPress:(Int)->Unit
 ){
     val displayed=remember(lines){lines.map {it.ifBlank {"No text detected on this page. Open the original PDF from the menu."}}}
@@ -165,7 +179,6 @@ import androidx.core.content.ContextCompat
         var offset=0
         displayed.map {line -> offset.also {offset+=line.length+1}}
     }
-    val selected=position-start
     val text=remember(displayed,selected,showHighlight,highlight){
         buildAnnotatedString {
             displayed.forEachIndexed {i,line ->
@@ -175,14 +188,15 @@ import androidx.core.content.ContextCompat
             }
         }
     }
-    var layout by remember {mutableStateOf<TextLayoutResult?>(null)}
+    val layout=remember {ParagraphLayout()}
+    var measured by remember {mutableStateOf(false)}
     val relocation=remember {BringIntoViewRequester()}
     val haptic=LocalHapticFeedback.current
     val select by rememberUpdatedState(onSelect)
     val longPress by rememberUpdatedState(onLongPress)
-    LaunchedEffect(selected,follow,layout){
-        val result=layout
-        if(follow && selected in displayed.indices && result!=null && result.layoutInput.text.text==text.text){
+    LaunchedEffect(selected,follow,measured,font,spacing){
+        val result=layout.result
+        if(follow && selected in displayed.indices && result!=null){
             val first=starts[selected]
             val last=first+displayed[selected].length
             val bounds=result.getPathForRange(first,last).getBounds()
@@ -193,7 +207,7 @@ import androidx.core.content.ContextCompat
         Modifier.fillMaxWidth().padding(bottom=gap.dp).bringIntoViewRequester(relocation)
             .pointerInput(start,displayed){
                 fun sentenceAt(tap:androidx.compose.ui.geometry.Offset):Int? {
-                    val result=layout ?: return null
+                    val result=layout.result ?: return null
                     val offset=result.getOffsetForPosition(tap)
                     return start+starts.indexOfLast {it<=offset}.coerceAtLeast(0)
                 }
@@ -209,7 +223,7 @@ import androidx.core.content.ContextCompat
             },
         fontFamily=family,fontSize=font.sp,letterSpacing=0.sp,lineHeight=(font*spacing/100f).sp,color=ink,
         fontWeight=if(heading) FontWeight.SemiBold else FontWeight.Normal,
-        onTextLayout={layout=it})
+        onTextLayout={layout.result=it;measured=true})
 }
 
 @Composable fun MainActivity.BookCoverView(){
@@ -231,10 +245,9 @@ import androidx.core.content.ContextCompat
     val n=player
     val book=r.book ?: return
     val activeIndex=r.chapters.binarySearchBy(r.chapter?.start ?: -1){it.start}
-    val activeStart=r.chapter?.start
-    val completed=remember(r.chapters,r.activeRead,activeStart){
-        r.chapters.count {c -> (if(c.start==activeStart) maxOf(c.readCount,r.activeRead) else c.readCount)==c.size}
-    }
+    val completeStored=remember(r.chapters){r.chapters.count {it.readCount==it.size}}
+    val activeChapter=r.chapter
+    val completed=completeStored+if(activeChapter!=null && activeChapter.readCount<activeChapter.size && r.activeRead==activeChapter.size) 1 else 0
     val state=rememberLazyListState((activeIndex+1).coerceAtLeast(0).let {if(it<=3) 0 else it})
     LaunchedEffect(book.id,activeIndex){
         if(activeIndex>=0){

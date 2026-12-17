@@ -97,7 +97,10 @@ class Folio:Application(),Configuration.Provider {
     val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     val db by lazy { Room.databaseBuilder(this,Library::class.java,"library.db").addMigrations(libraryMigration1To2).build() }
     val dao by lazy { db.shelf() }
-    val books by lazy {dao.books().stateIn(scope,SharingStarted.Eagerly,emptyList())}
+    // Keep the last library snapshot for instant return navigation, and suspend the
+    // query when the library is off-screen.
+    val books by lazy {dao.books().stateIn(scope,SharingStarted.WhileSubscribed(3000),emptyList())}
+    internal val progressWriter by lazy {ReadingProgressWriter(this)}
     val options by lazy { settings.data.map { prefs -> prefs.asMap().mapKeys { it.key.name }.mapValues { it.value.toString() } }
         .stateIn(scope,SharingStarted.Eagerly,emptyMap()) }
     fun set(key:String,value:Any) = scope.launch { settings.edit { it[stringPreferencesKey(key)]=value.toString() } }

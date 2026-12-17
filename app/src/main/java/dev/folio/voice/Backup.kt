@@ -12,6 +12,7 @@ private fun objects(rows:List<JSONObject>)=JSONArray().apply {rows.forEach {put(
 private fun JSONArray.rows()=List(length()){ getJSONObject(it) }
 private fun obj(vararg values:Pair<String,Any>)=JSONObject().apply {values.forEach {put(it.first,it.second)}}
 suspend fun Folio.exportData(uri:Uri)=withContext(Dispatchers.IO){
+    progressWriter.flush()
     importer.lock.withLock {
         val prefs=settings.data.first().asMap().mapKeys {it.key.name}
         val data=db.withTransaction {
@@ -34,6 +35,7 @@ suspend fun Folio.exportData(uri:Uri)=withContext(Dispatchers.IO){
     }
 }
 suspend fun Folio.restoreData(uri:Uri)=withContext(Dispatchers.IO){
+    progressWriter.flush()
     importer.lock.withLock {
         val raw=requireNotNull(contentResolver.openInputStream(uri)).bufferedReader().use { reader ->
             buildString {

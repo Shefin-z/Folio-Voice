@@ -35,6 +35,40 @@ class Narrator(val app:Folio) {
     private var countdown:Job?=null
     var service:Playback?=null
     private var gate:CompletableDeferred<Unit>?=null
+    private data class ChapterKey(val book:String,val start:Int)
+    private data class PreparedChapter(val key:ChapterKey,val task:Deferred<List<String>?>)
+    private val chapterCache=LinkedHashMap<ChapterKey,List<String>>(4,.75f,true)
+    private var prepared:PreparedChapter?=null
+
+    private fun keepChapter(key:ChapterKey,lines:List<String>){
+        if(lines.size>5000 || lines.sumOf {it.length.toLong()}>1_000_000L)return
+        chapterCache[key]=lines
+        while(chapterCache.size>3) chapterCache.remove(chapterCache.keys.first())
+    }
+    private suspend fun chapterLines(id:String,c:Chapter):List<String>{
+        val key=ChapterKey(id,c.start)
+        chapterCache[key]?.let {return it}
+        val next=prepared?.takeIf {it.key==key}
+        if(next!=null)prepared=null
+        val lines=next?.task?.await() ?: withContext(Dispatchers.IO){app.directory(id).linesAt(c)}
+        currentCoroutineContext().ensureActive()
+        keepChapter(key,lines)
+        return lines
+    }
+    private fun prepareNext(){
+        val book=r.book ?: return
+        val current=r.chapter ?: return
+        val index=r.chapters.binarySearchBy(current.start){it.start}
+        val next=r.chapters.subList(index+1,r.chapters.size).firstOrNull {!it.excluded} ?: return
+        val key=ChapterKey(book.id,next.start)
+        if(chapterCache.containsKey(key) || prepared?.key==key)return
+        prepared?.task?.cancel()
+        prepared=PreparedChapter(key,app.scope.async(Dispatchers.IO){
+            // Bound extra memory for unusually large imported chapters.
+            if(next.size>5000 || app.directory(book.id).resolve("${next.start}.txt").length()>2_000_000L) null
+            else runCatching {app.directory(book.id).linesAt(next)}.getOrNull()
+        })
+    }
     val p get()=app.options.value
     val lang get()=speechLanguage(r.book?.lang.orEmpty(),p,speech.catalog.value)
     init {
@@ -56,20 +90,27 @@ class Narrator(val app:Folio) {
         if(r.playing) seek(r.pos)
     }
     fun open(id:String,play:Boolean=false,at:Int?=null) {
+        if(r.book?.id==id && at==null && !r.loading){
+            if(play) play() else if(r.playing) pause()
+            return
+        }
         opening?.cancel()
+        prepared?.task?.cancel();prepared=null
         stop()
         r=Reading(loading=true)
         opening=app.scope.launch {
             try {
+                app.progressWriter.flush()
                 val book=app.dao.book(id) ?: error("Document is missing")
                 val chapters=app.dao.chapters(id).first()
                 val pos=(at ?: book.pos).coerceIn(0,book.count-1)
                 val c=chapters.at(pos) ?: error("Import the original document again")
-                val lines=withContext(Dispatchers.IO){ app.directory(id).linesAt(c) }
+                val lines=chapterLines(id,c)
                 currentCoroutineContext().ensureActive()
                 r=Reading(book,chapters,lines,pos,done=at==null && book.finished,
                     activeRead=c.readCount,totalRead=chapters.sumOf {it.readCount})
-                if(at!=null) recordRead(pos-c.start)
+                if(at!=null){recordRead(pos-c.start);save()}
+                prepareNext()
                 val now=System.currentTimeMillis()
                 app.dao.opened(id,now)
                 app.dao.visit(Visit(book=id,at=now,pos=pos))
@@ -78,17 +119,21 @@ class Narrator(val app:Folio) {
         }
     }
     fun close(){
-        opening?.cancel(); opening=null; stop(); r=Reading()
+        opening?.cancel();opening=null
+        prepared?.task?.cancel();prepared=null;chapterCache.clear()
+        stop();r=Reading()
     }
     fun fail(message:String?){r=r.copy(error=message)}
     private fun cancel(){
         job?.cancel(); job=null; gate=null; speech.stop()
     }
     private fun launchTask(block:suspend ()->Unit){
-        job=app.scope.launch {
-            try { block() }
-            catch(e:Exception){ if(e !is CancellationException){ pause(); fail(e.message ?: "Playback failed") } }
+        val task=app.scope.launch(start=CoroutineStart.LAZY) {
+            try {block()}
+            catch(e:Exception){if(e !is CancellationException){pause();fail(e.message ?: "Playback failed")}}
         }
+        job=task
+        task.start()
     }
     fun pause(){
         cancel()
@@ -134,7 +179,7 @@ class Narrator(val app:Folio) {
                 if (continuous && source.isNotBlank() && source.length <= speech.maxInputLength) {
                     val current = queued ?: speech.enqueue(source)
                     val next = r.lines.getOrNull(r.index + 1)
-                    queued = next?.takeIf { it.isNotBlank() && it.length <= speech.maxInputLength }?.let(speech::enqueue)
+                    queued = if(next!=null && next.isNotBlank() && next.length<=speech.maxInputLength) speech.enqueue(next) else null
                     current.await()
                     recordRead(r.index+1)
                     pos = target + 1
@@ -175,20 +220,18 @@ class Narrator(val app:Folio) {
         val reached=count.coerceIn(0,c.size)
         if(reached<=previous) return
         r=r.copy(activeRead=reached,totalRead=r.totalRead+reached-previous)
-        app.scope.launch {app.dao.recordRead(c.book,c.start,reached)}
+        app.progressWriter.save(r)
     }
-    private suspend fun save(done:Boolean=false) {
-        val book=r.book ?: return
-        val pos=r.pos
+    private fun save(done:Boolean=false) {
+        if(r.book==null)return
         r=r.copy(done=done)
-        withContext(NonCancellable){ app.dao.position(book.id,pos,done) }
+        app.progressWriter.save(r)
     }
     private suspend fun move(pos:Int) {
         val c=r.chapters.at(pos) ?: return
         val old=r.chapter
         val same=c.start==old?.start
-        val dir=app.directory(r.book!!.id)
-        val lines=if(same) r.lines else withContext(Dispatchers.IO){dir.linesAt(c)}
+        val lines=if(same) r.lines else chapterLines(r.book!!.id,c)
         currentCoroutineContext().ensureActive()
         val chapters=if(!same && old!=null && r.activeRead>old.readCount){
             val index=r.chapters.binarySearchBy(old.start){it.start}
@@ -198,16 +241,24 @@ class Narrator(val app:Folio) {
             done=false,turn=1,error=null)
         recordRead(pos-c.start)
         save()
+        if(!same) prepareNext()
         currentCoroutineContext().ensureActive()
     }
     fun seek(pos:Int,start:Boolean=r.playing){
         val b=r.book ?: return
+        val continuePlayback=start && r.playing && service?.isForegroundPlayback()==true
         cancel()
-        r=r.copy(waiting=false,playing=false)
+        r=r.copy(waiting=false,playing=continuePlayback)
         launchTask {
             move(pos.coerceIn(0,b.count-1))
             currentCoroutineContext().ensureActive()
-            if(start) { job=null; play() } else service?.paused()
+            if(continuePlayback){
+                job=null
+                begin()
+            } else if(start){
+                job=null
+                play()
+            } else service?.paused()
         }
     }
     fun step(delta:Int) {
@@ -230,6 +281,7 @@ class Narrator(val app:Folio) {
     fun include(c:Chapter,enabled:Boolean){
         r=r.copy(chapters=r.chapters.map {if(it.start==c.start) it.copy(excluded=!enabled) else it})
         app.scope.launch {app.dao.excludeChapter(c.book,c.start,!enabled)}
+        prepareNext()
         if(r.playing && r.chapter?.start==c.start && !enabled) refresh()
     }
     fun preview(input:String,custom:List<Rule> = rules.value) {

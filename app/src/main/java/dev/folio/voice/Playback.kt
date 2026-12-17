@@ -124,6 +124,9 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
         }
         return START_NOT_STICKY
     }
+    fun isForegroundPlayback()=foreground
+
+    private var lastPlaybackState:Triple<String,Long,Boolean>?=null
     private var metadataBook: Book? = null
     private var metadataChapter: Chapter? = null
     private var metadataSpeed = 0
@@ -144,10 +147,14 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
                 .putString(MediaMetadata.METADATA_KEY_ALBUM,chapter?.title)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION,b.count * sentenceMillis).build())
         }
-        session.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or
-            PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-            PlaybackState.ACTION_REWIND or PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_STOP or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)
-            .setState(if(r.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,r.pos*sentenceMillis,if(r.playing) 1f else 0f).build())
+        val positionState=Triple(b.id,r.pos*sentenceMillis,r.playing)
+        if(positionState!=lastPlaybackState){
+            lastPlaybackState=positionState
+            session.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or
+                PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackState.ACTION_REWIND or PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_STOP or PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)
+                .setState(if(r.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,r.pos*sentenceMillis,if(r.playing) 1f else 0f).build())
+        }
     }
     private fun notice(r:Reading):Notification {
         fun action(icon:Int,name:String,cmd:String)=Notification.Action.Builder(

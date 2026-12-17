@@ -159,6 +159,12 @@ val icons get()=Icons.Default
 val options @Composable get()=activity.app.options.collectAsStateWithLifecycle().value
 val player @Composable get()=activity.app.player
 val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
+private data class ReaderChrome(val book:Book?=null,val chapter:Chapter?=null,val playing:Boolean=false,val error:String?=null)
+@Composable private fun MainActivity.chrome():ReaderChrome {
+    val flow=remember {app.player.state.map {ReaderChrome(it.book,it.chapter,it.playing,it.error)}.distinctUntilChanged()}
+    val current=app.player.state.value
+    return flow.collectAsStateWithLifecycle(ReaderChrome(current.book,current.chapter,current.playing,current.error)).value
+}
 @Composable fun Action(icon:ImageVector,label:String,enabled:Boolean=true,click:()->Unit) {
     IconButton(onClick=click,enabled=enabled){Icon(icon,label)}
 }
@@ -183,7 +189,7 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
         }
     }
     MaterialTheme(colorScheme=if(dark) Dark else Light){
-        val r=reading
+        val r=chrome()
         val progress by app.importer.status.collectAsStateWithLifecycle()
         var lastChapter by remember {mutableStateOf<Pair<String,Int>?>(null)}
         LaunchedEffect(r.book?.id,r.chapter?.start){
@@ -275,12 +281,13 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
 }
 
 @Composable fun MainActivity.FloatingPlay(modifier:Modifier=Modifier){
-    val r=reading
+    val playingFlow=remember {app.player.state.map {it.playing}.distinctUntilChanged()}
+    val playing by playingFlow.collectAsStateWithLifecycle(app.player.state.value.playing)
     val notify=rememberLauncherForActivityResult(RequestPermission()){}
     var asked by rememberSaveable {mutableStateOf(false)}
     FloatingActionButton(
         onClick={
-            if(!r.playing && !asked && Build.VERSION.SDK_INT>=33 &&
+            if(!playing && !asked && Build.VERSION.SDK_INT>=33 &&
                 androidx.core.content.ContextCompat.checkSelfPermission(this,android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
                 asked=true;notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -289,15 +296,15 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
         shape=CircleShape,
         containerColor=Color(0xfff08b7b),
         contentColor=Color(0xff281b1a),
-        modifier=modifier.size(54.dp).alpha(if(r.playing) .45f else 1f),
+        modifier=modifier.size(54.dp).alpha(if(playing) .45f else 1f),
         elevation=FloatingActionButtonDefaults.elevation(defaultElevation=3.dp)
     ){
-        Icon(if(r.playing) icons.Pause else icons.PlayArrow,if(r.playing) "Pause" else "Play",Modifier.size(25.dp))
+        Icon(if(playing) icons.Pause else icons.PlayArrow,if(playing) "Pause" else "Play",Modifier.size(25.dp))
     }
 }
 
 @Composable fun MainActivity.ReadingToolbar(){
-    val r=reading
+    val r=chrome()
     val book=r.book ?: return
     val n=player
     var menu by remember {mutableStateOf(false)}
@@ -311,7 +318,7 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
         Text(book.title,Modifier.weight(1f).padding(horizontal=4.dp),maxLines=1,overflow=TextOverflow.Ellipsis,
             fontWeight=FontWeight.SemiBold,fontSize=16.sp)
         tool(icons.GraphicEq,"Narration"){nav(Page.Voice)}
-        tool(icons.BookmarkAdd,"Add bookmark"){mark=r.pos}
+        tool(icons.BookmarkAdd,"Add bookmark"){mark=n.state.value.pos}
         tool(icons.TextFields,"Reading style"){nav(Page.Appearance)}
         Box{
             tool(icons.MoreVert,"More"){menu=true}

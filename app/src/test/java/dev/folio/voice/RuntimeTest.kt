@@ -79,6 +79,30 @@ class RuntimeTest {
             }
         } finally {db.close()}
     }
+    @Test fun rapidReadingSavesPreserveLatestPositionAndMonotonicChapterProgress(){
+        val app=RuntimeEnvironment.getApplication() as Folio
+        runBlocking(Dispatchers.IO){
+            val id=app.importer.add(shared="Chapter 1\nFirst sentence. Second sentence. Third sentence.\nChapter 2\nFirst line. Second line.",name="Progress writer.txt")
+            val book=app.dao.book(id)!!
+            val chapters=app.dao.chapters(id).first()
+            val first=chapters.first()
+            val second=chapters.last()
+            assertTrue(second.start>0)
+            val writer=app.progressWriter
+            val opening=Reading(book,chapters,pos=first.start,activeRead=first.size,totalRead=first.size)
+            writer.save(opening)
+            repeat(40){
+                writer.save(opening.copy(pos=first.start+1,activeRead=1))
+                writer.save(opening.copy(pos=second.start,activeRead=0))
+            }
+            writer.save(opening.copy(pos=second.start+1,activeRead=1))
+            writer.flush()
+            val saved=app.dao.book(id)!!
+            assertEquals(second.start+1,saved.pos)
+            assertEquals(first.size+1,saved.readCount)
+            assertEquals(listOf(first.size,1),app.dao.chapters(id).first().map {it.readCount})
+        }
+    }
     @Test fun activityLaunch(){
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         assertEquals(Page.Library,controller.get().screen)

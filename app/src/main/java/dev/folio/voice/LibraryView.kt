@@ -88,7 +88,8 @@ The river opened like a book. Somewhere beyond the last row of houses, a shore o
     val picker=rememberLauncherForActivityResult(OpenDocument()){it?.let {u -> files(listOf(u))}}
     val multiple=rememberLauncherForActivityResult(OpenMultipleDocuments()){files(it)}
     val folder=rememberLauncherForActivityResult(OpenDocumentTree()){it?.let {u -> scanFolder(u)}}
-    val current=reading.book?.id
+    val idFlow=remember {app.player.state.map {it.book?.id}.distinctUntilChanged()}
+    val current by idFlow.collectAsStateWithLifecycle(app.player.state.value.book?.id)
     val sort=p["sort"] ?: "Recent"
     val shown=remember(books,query,sort){
         books.filter { it.title.contains(query,true) || it.author.contains(query,true) }.let { list ->
@@ -190,7 +191,7 @@ The river opened like a book. Somewhere beyond the last row of houses, a shore o
             confirmButton={TextButton({remove=null;open(b.id)}){Text("Read")}},
             dismissButton={TextButton({
                 if(app.player.state.value.book?.id==b.id) app.player.close()
-                task { app.dao.remove(b.id); withContext(Dispatchers.IO){ app.directory(b.id).deleteRecursively() } }
+                task { app.progressWriter.flush();app.dao.remove(b.id); withContext(Dispatchers.IO){ app.directory(b.id).deleteRecursively() } }
                 remove=null
             }){Text("Remove",color=colors.error)}})
     }

@@ -9,7 +9,11 @@ import java.util.Locale
 
 data class Catalog(val engines:Map<String,String> = emptyMap(), val engine:String="",
                    val languages:List<String> = emptyList(), val voices:List<Voice> = emptyList(),
-                   val loading:Boolean=true, val error:String?=null,val warning:String?=null,val defaultVoice:String="")
+                   val loading:Boolean=true, val error:String?=null,val warning:String?=null,val defaultVoice:String=""){
+    val localLanguages=voices.asSequence().filter {it.local()}.map {speechTag(it.locale.toLanguageTag())}.distinct().toList()
+    val canonicalLanguages=languages.map(::speechTag).distinct()
+    val preferredLanguage=voices.firstOrNull {it.local() && it.name==defaultVoice}?.let {speechTag(it.locale.toLanguageTag())}
+}
 val speechAudio:AudioAttributes by lazy { AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build() }
 fun Voice.local() = !isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in features.orEmpty()
@@ -42,13 +46,11 @@ fun languageFor(doc:String,options:Options,available:List<String>):String {
 }
 
 fun speechLanguage(doc:String,p:Options,catalog:Catalog):String {
-    val local = catalog.voices.filter {it.local()}
-    val tags = local.map {speechTag(it.locale.toLanguageTag())}.distinct()
-    if (!p["language"].isNullOrBlank()) return languageFor(doc,p,catalog.languages.map(::speechTag))
+    val tags=catalog.localLanguages
+    if (!p["language"].isNullOrBlank()) return languageFor(doc,p,catalog.canonicalLanguages)
     val requested = languageFor(doc,p,tags)
     if (requested in tags || tags.isEmpty()) return requested
-    val preferred = local.find {it.name == catalog.defaultVoice}
-    return preferred?.let {speechTag(it.locale.toLanguageTag())}
+    return catalog.preferredLanguage
         ?: languageFor("",emptyMap(),tags).takeIf {it in tags} ?: tags.first()
 }
 class Speech(private val app:Folio){
@@ -58,7 +60,12 @@ class Speech(private val app:Folio){
         require(sessionId>0)
         android.media.audiofx.Equalizer(0,sessionId).also { check(it.hasControl() && it.numberOfBands>0) }
     }.getOrNull()
+    // All potentially blocking engine commands share one serial background lane.
+    // State and pending utterance IDs are still owned by the main dispatcher.
+    private val commands=Dispatchers.IO.limitedParallelism(1)
     private var engine:TextToSpeech?=null
+    private data class Configuration(val generation:Int,val language:String,val voice:String?,val rate:Int,val pitch:Int)
+    private var configured:Configuration?=null
     private var generation=0
     private var serial=0L
     private val pending = mutableMapOf<String, CompletableDeferred<Unit>>()
@@ -86,25 +93,26 @@ class Speech(private val app:Folio){
                 val t=engine ?: return@launch
                 var found=catalog.value.engines
                 try {
-                    found=t.engines.associate { it.name to it.label.toString() }
-                    check(status==TextToSpeech.SUCCESS && (pkg.isBlank() || pkg in found)) { "Engine unavailable. Choose another engine." }
-                    t.setAudioAttributes(speechAudio)
-                    t.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
-                        override fun onStart(id:String?) {}
-                        override fun onDone(id:String?)=result(id,true)
-                        @Deprecated("Android callback")
-                        override fun onError(id:String?)=result(id,false)
-                        override fun onStop(id:String?,interrupted:Boolean)=result(id,false)
-                    })
-                    val (voices, preferred) = withContext(Dispatchers.IO) {
-                        val current = t.voice ?: t.defaultVoice
-                        val listed = t.voices.orEmpty() + listOfNotNull(current)
-                        listed.distinctBy {it.name}.sortedBy {it.name} to current
+                    val loaded=withContext(commands){
+                        found=t.engines.associate {it.name to it.label.toString()}
+                        check(status==TextToSpeech.SUCCESS && (pkg.isBlank() || pkg in found)) {"Engine unavailable. Choose another engine."}
+                        t.setAudioAttributes(speechAudio)
+                        t.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
+                            override fun onStart(id:String?) {}
+                            override fun onDone(id:String?)=result(id,true)
+                            @Deprecated("Android callback")
+                            override fun onError(id:String?)=result(id,false)
+                            override fun onStop(id:String?,interrupted:Boolean)=result(id,false)
+                        })
+                        val current=t.voice ?: t.defaultVoice
+                        val voices=(t.voices.orEmpty()+listOfNotNull(current)).distinctBy {it.name}.sortedBy {it.name}
+                        Catalog(found,pkg.ifBlank {t.defaultEngine.orEmpty()},
+                            voices.map {speechTag(it.locale.toLanguageTag())}.distinct().sorted(),voices,false,defaultVoice=current?.name.orEmpty())
                     }
                     if(token!=generation) return@launch
-                    catalog.value=Catalog(found,pkg.ifBlank { t.defaultEngine.orEmpty() },
-                        voices.map { speechTag(it.locale.toLanguageTag()) }.distinct().sorted(),voices,false,defaultVoice=preferred?.name.orEmpty())
-                } catch(e:Exception){
+                    catalog.value=loaded
+                } catch(e:CancellationException){throw e}
+                catch(e:Exception){
                     if(generation==token) catalog.value=Catalog(engines=found,loading=false,error=e.message)
                 }
                 initialization?.cancel()
@@ -117,25 +125,36 @@ class Speech(private val app:Folio){
         val t=engine ?: error("Reload voices")
         val lang=speechLanguage(tag,p,data)
         val name=p["voice.${data.engine}.$lang"].orEmpty()
-        val candidates=data.voices.filter { speechTag(it.locale.toLanguageTag())==lang && it.local() }
+        val candidates=data.voices.filter {speechTag(it.locale.toLanguageTag())==lang && it.local()}
         val chosen=candidates.firstOrNull {it.name==name} ?: candidates.firstOrNull {it.name==data.defaultVoice} ?: candidates.firstOrNull()
-        if (chosen != null) {
-            // A vendor voice can work by name even when the engine rejects a locale probe.
-            check(t.voice?.name == chosen.name || t.setVoice(chosen) == TextToSpeech.SUCCESS) {
-                "Unable to load ${chosen.name}. Choose another offline voice in Narration."
+        val settings=Configuration(generation,lang,chosen?.name,p.num("speed.$lang",100),p.num("pitch.$lang",100))
+        if(configured!=settings){
+            // Invalidate before sending commands: a cancelled partial configuration is retried.
+            configured=null
+            withContext(commands){
+                if(chosen!=null){
+                    check(t.voice?.name==chosen.name || t.setVoice(chosen)==TextToSpeech.SUCCESS) {
+                        "Unable to load ${chosen.name}. Choose another offline voice in Narration."
+                    }
+                } else {
+                    check(data.voices.isEmpty()) {"No installed offline voice for $lang. Choose a language or another engine in Narration."}
+                    val locale=Locale.forLanguageTag(lang)
+                    @Suppress("DEPRECATION")
+                    val features=t.getFeatures(locale).orEmpty()
+                    check(TextToSpeech.Engine.KEY_FEATURE_EMBEDDED_SYNTHESIS in features && t.setLanguage(locale)>=TextToSpeech.LANG_AVAILABLE){
+                        "The engine reports no installed offline voice for $lang. Choose another speech engine in Narration or install its voice data."
+                    }
+                }
+                check(t.setSpeechRate(settings.rate/100f)==0 && t.setPitch(settings.pitch/100f)==0) {"Engine rejected speed or pitch"}
             }
-        } else {
-            check(data.voices.isEmpty()) { "No installed offline voice for $lang. Choose a language or another engine in Narration." }
-            val locale = Locale.forLanguageTag(lang)
-            @Suppress("DEPRECATION")
-            val features = t.getFeatures(locale).orEmpty()
-            check(TextToSpeech.Engine.KEY_FEATURE_EMBEDDED_SYNTHESIS in features && t.setLanguage(locale) >= TextToSpeech.LANG_AVAILABLE) {
-                "The engine reports no installed offline voice for $lang. Choose another speech engine in Narration or install its voice data."
-            }
+            currentCoroutineContext().ensureActive()
+            check(settings.generation==generation) {"Speech engine changed. Please try again."}
+            configured=settings
         }
-        catalog.value=data.copy(warning=if(name.isNotBlank() && chosen!=null && chosen.name!=name) "Saved voice is unavailable. Using ${chosen.name}." else null)
-        check(t.setSpeechRate(p.num("speed.$lang",100)/100f)==0 && t.setPitch(p.num("pitch.$lang",100)/100f)==0) { "Engine rejected speed or pitch" }
+        val warning=if(name.isNotBlank() && chosen!=null && chosen.name!=name) "Saved voice is unavailable. Using ${chosen.name}." else null
+        if(catalog.value.warning!=warning) catalog.value=catalog.value.copy(warning=warning)
     }
+
     val maxInputLength get() = TextToSpeech.getMaxSpeechInputLength().coerceAtMost(3500)
 
     class Utterance(private val completion: Deferred<Unit>, private val length: Int) {
@@ -146,13 +165,21 @@ class Speech(private val app:Folio){
         }
     }
 
-    fun enqueue(text: String): Utterance {
-        val id = (++serial).toString()
-        val reply = CompletableDeferred<Unit>()
-        pending[id] = reply
-        val params = Bundle().apply { if(sessionId > 0) putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, sessionId) }
-        check(engine?.speak(text, TextToSpeech.QUEUE_ADD, params, id) == TextToSpeech.SUCCESS) { "Speech request failed" }
-        return Utterance(reply, text.length)
+    suspend fun enqueue(text:String):Utterance {
+        val t=engine ?: error("Reload voices")
+        val id=(++serial).toString()
+        val reply=CompletableDeferred<Unit>()
+        pending[id]=reply
+        val params=Bundle().apply {if(sessionId>0) putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID,sessionId)}
+        // Keep the pending ID until stop drains it if cancellation happens during the
+        // engine call. The serial stop command then follows any in-flight speak.
+        val accepted=withContext(commands){
+            if(!reply.isActive) throw CancellationException("Speech was stopped")
+            t.speak(text,TextToSpeech.QUEUE_ADD,params,id)
+        }
+        check(accepted==TextToSpeech.SUCCESS) {"Speech request failed"}
+        currentCoroutineContext().ensureActive()
+        return Utterance(reply,text.length)
     }
 
     suspend fun speak(text:String,pause:Int) {
@@ -164,11 +191,24 @@ class Speech(private val app:Folio){
     }
 
     fun stop() {
-        if (pending.isEmpty()) return
-        pending.values.forEach { it.cancel() }
+        if(pending.isEmpty()) return
+        pending.values.forEach {it.cancel()}
         pending.clear()
-        engine?.stop()
+        val t=engine ?: return
+        app.scope.launch(commands){runCatching {t.stop()}}
     }
-    fun release(){ shutdown(); runCatching { effect?.release() } }
-    fun shutdown(){ generation++; initialization?.cancel(); stop(); engine?.shutdown(); engine=null }
+    fun release(){
+        shutdown()
+        app.scope.launch(commands){runCatching {effect?.release()}}
+    }
+    fun shutdown(){
+        generation++
+        initialization?.cancel()
+        configured=null
+        pending.values.forEach {it.cancel()}
+        pending.clear()
+        val old=engine
+        engine=null
+        if(old!=null) app.scope.launch(commands){runCatching {old.stop()};runCatching {old.shutdown()}}
+    }
 }
