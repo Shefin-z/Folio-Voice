@@ -159,12 +159,7 @@ val icons get()=Icons.Default
 val options @Composable get()=activity.app.options.collectAsStateWithLifecycle().value
 val player @Composable get()=activity.app.player
 val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
-private data class ReaderChrome(val book:Book?=null,val chapter:Chapter?=null,val playing:Boolean=false,val error:String?=null)
-@Composable private fun MainActivity.chrome():ReaderChrome {
-    val flow=remember {app.player.state.map {ReaderChrome(it.book,it.chapter,it.playing,it.error)}.distinctUntilChanged()}
-    val current=app.player.state.value
-    return flow.collectAsStateWithLifecycle(ReaderChrome(current.book,current.chapter,current.playing,current.error)).value
-}
+@Composable private fun MainActivity.chrome()=app.player.chromeState.collectAsStateWithLifecycle().value
 @Composable fun Action(icon:ImageVector,label:String,enabled:Boolean=true,click:()->Unit) {
     IconButton(onClick=click,enabled=enabled){Icon(icon,label)}
 }
@@ -281,8 +276,7 @@ private data class ReaderChrome(val book:Book?=null,val chapter:Chapter?=null,va
 }
 
 @Composable fun MainActivity.FloatingPlay(modifier:Modifier=Modifier){
-    val playingFlow=remember {app.player.state.map {it.playing}.distinctUntilChanged()}
-    val playing by playingFlow.collectAsStateWithLifecycle(app.player.state.value.playing)
+    val playing by app.player.playingState.collectAsStateWithLifecycle()
     val notify=rememberLauncherForActivityResult(RequestPermission()){}
     var asked by rememberSaveable {mutableStateOf(false)}
     FloatingActionButton(

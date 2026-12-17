@@ -115,7 +115,7 @@ class Speech(private val app:Folio){
                 catch(e:Exception){
                     if(generation==token) catalog.value=Catalog(engines=found,loading=false,error=e.message)
                 }
-                initialization?.cancel()
+                if(generation==token) initialization?.cancel()
             }
         },pkg.ifBlank { null })
     }

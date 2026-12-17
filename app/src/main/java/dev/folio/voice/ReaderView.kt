@@ -48,21 +48,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import android.media.MediaPlayer
 import androidx.core.content.ContextCompat
 
-private data class TextFrame(
-    val book:Book?,val chapters:List<Chapter>,val lines:List<String>,
-    val pos:Int,val waiting:Boolean,val loading:Boolean
-){
-    val chapter get()=chapters.at(pos)
-    val index get()=pos-(chapter?.start ?: 0)
-}
-private fun Reading.textFrame()=TextFrame(book,chapters,lines,pos,waiting,loading)
 private class ParagraphLayout {var result:TextLayoutResult?=null}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun MainActivity.ReaderView(){
     val n=player
-    val textFlow=remember(n){n.state.map {it.textFrame()}.distinctUntilChanged()}
-    val r by textFlow.collectAsStateWithLifecycle(n.state.value.textFrame())
+    val r by n.textState.collectAsStateWithLifecycle()
     val p=options
     val book=r.book
     val chapter=r.chapter

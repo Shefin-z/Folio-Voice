@@ -22,9 +22,31 @@ data class Reading(val book:Book?=null,val chapters:List<Chapter> = emptyList(),
         return if(done) 0 else (left*chars*100/16/speed.coerceAtLeast(1)).toInt()
     }
 }
+internal data class ReaderChrome(
+    val book:Book?,val chapter:Chapter?,val playing:Boolean,val error:String?
+)
+internal data class TextFrame(
+    val book:Book?,val chapters:List<Chapter>,val lines:List<String>,
+    val pos:Int,val waiting:Boolean,val loading:Boolean
+){
+    val chapter get()=chapters.at(pos)
+    val index get()=pos-(chapter?.start ?: 0)
+}
+private fun Reading.chrome()=ReaderChrome(book,chapter,playing,error)
+private fun Reading.textFrame()=TextFrame(book,chapters,lines,pos,waiting,loading)
+
 class Narrator(val app:Folio) {
     val speech=Speech(app)
     val state=MutableStateFlow(Reading())
+    internal val chromeState by lazy {
+        state.map {it.chrome()}.stateIn(app.scope,SharingStarted.Eagerly,state.value.chrome())
+    }
+    internal val textState by lazy {
+        state.map {it.textFrame()}.stateIn(app.scope,SharingStarted.Eagerly,state.value.textFrame())
+    }
+    val playingState by lazy {
+        state.map {it.playing}.stateIn(app.scope,SharingStarted.Eagerly,state.value.playing)
+    }
     private var r:Reading
         get()=state.value
         set(value){state.value=value}

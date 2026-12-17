@@ -88,8 +88,8 @@ The river opened like a book. Somewhere beyond the last row of houses, a shore o
     val picker=rememberLauncherForActivityResult(OpenDocument()){it?.let {u -> files(listOf(u))}}
     val multiple=rememberLauncherForActivityResult(OpenMultipleDocuments()){files(it)}
     val folder=rememberLauncherForActivityResult(OpenDocumentTree()){it?.let {u -> scanFolder(u)}}
-    val idFlow=remember {app.player.state.map {it.book?.id}.distinctUntilChanged()}
-    val current by idFlow.collectAsStateWithLifecycle(app.player.state.value.book?.id)
+    val chrome by app.player.chromeState.collectAsStateWithLifecycle()
+    val current=chrome.book?.id
     val sort=p["sort"] ?: "Recent"
     val shown=remember(books,query,sort){
         books.filter { it.title.contains(query,true) || it.author.contains(query,true) }.let { list ->
