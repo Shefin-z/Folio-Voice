@@ -8,19 +8,25 @@ The phone update moves from the 1.0.5 debug APK to an R8-optimized, non-debuggab
 
 | Local APK measurement | 1.0.5 phone | 1.0.6 universal | 1.0.6 ARM64 |
 | --- | ---: | ---: | ---: |
-| Download bytes | 121,183,390 | 53,435,667 | 23,349,329 |
-| Uncompressed DEX bytes | 71,605,764 | 4,447,108 | 4,447,108 |
+| Download bytes | 121,183,390 | 53,452,051 | 23,365,713 |
+| Uncompressed DEX bytes | 71,605,764 | 4,450,456 | 4,450,456 |
 | Native OCR bytes | 41,033,660 | 41,033,660 | 11,064,544 |
 
 The universal package covers all four previous processor architectures. ARM64 includes only its own libraries. Both retain the same offline OCR model. The runtime dependency tree confirmed Bouncy Castle 1.72 arrives through PDFBox. R8 removes unreachable code without a blanket exclusion of that dependency. No runtime library was added. Reader pages and OCR still use Android PdfRenderer. The optional PDFBox JPEG 2000 decoder was absent in 1.0.5 and remains absent.
 
-All 35 local tests passed, including 22 private EPUB imports. One of those books contained over 1.1 million sentences. Android lint reported zero errors and 20 warnings, including dependency versions and warnings in transitive Bouncy Castle code. The phone APK has no internet permission. The original and new APKs were checked with aapt and apksigner.
+All 37 local tests passed, including 22 private EPUB imports. One of those books contained over 1.1 million sentences. Android lint reported zero errors and 20 warnings, including dependency versions and warnings in transitive Bouncy Castle code. The phone APK has no internet permission. The original and new APKs were checked with aapt and apksigner.
 
-[Hosted Android checks](https://github.com/Shefin-z/Folio-Voice/actions/runs/50029673014) and [emulator tests](https://github.com/Shefin-z/Folio-Voice/actions/runs/50029672894) passed on code commit 3f865cd. Android 10 x86_64 ran eSpeak offline on a generated EPUB. Tests checked moving back to the library, switching to Settings, progress with the screen locked, pause and resume via media controls, notification Stop, reading-position persistence, and recovery from transient audio focus loss unless manually paused. Testing used a synthetic audio focus request. No real phone call was placed.
+[Hosted Android checks](https://github.com/Shefin-z/Folio-Voice/actions/runs/50033671797) and [emulator tests](https://github.com/Shefin-z/Folio-Voice/actions/runs/50033671850) passed on code commit de7f87d. Android 10 x86_64 ran eSpeak offline on a generated EPUB. Tests checked moving back to the library, switching to Settings, progress with the screen locked, pause and resume via media controls, notification Stop, reading-position persistence, and recovery from transient audio focus loss unless manually paused. A separate 30-minute screen-off test on an earlier 1.0.6 candidate checked progress every 12 seconds. It passed with the keyguard locked, reaching sentence 896 by the last minute sample. The final build repeated the shorter locked-screen check.
+
+Both Android 10 and [Android 15](https://github.com/Shefin-z/Folio-Voice/actions/runs/50033671478) passed the release check for pausing on a simulated incoming call and resuming after cancellation. No real call was placed. All six instrumented Android 10 tests passed. These included a movie audio track with no focus request, a competing media focus request, and a check that narration stayed paused after the video. The Facebook app itself was not tested.
+
+Folio reacts to audio focus and reported media tracks, plus call mode changes on Android 12 and later. The app does not read the foreground app name, call history or screen contents. Video that is muted or not identified by Android may go undetected. Some video apps use temporary audio focus, so the platform may treat their audio like a short interruption if no competing track was identified.
 
 A release-build check caught a media Stop key that never reached the app while a separate TTS process rendered audio. The fix primes Android's audio route with one 50 ms silent buffer on playback start, with no loop. The final release test recorded Folio as the media-button target, increasing playback position with the screen off, and no Folio playback service or narration wake lock after Stop.
 
-The mixed PDF test checked 120 selectable pages and two image-only pages, OCR text, page order and navigation. The 122-page fixture took 11.1 seconds including generation, with 18.6 seconds of process CPU time across cores. App memory (PSS) was 121,797 KiB before and 148,048 KiB after import. These samples include other app activity and do not measure peak memory. The release smoke test also opened the mixed PDF.
+The mixed PDF test checked 120 selectable pages and two image-only pages, OCR text, page order and navigation. The 122-page fixture took 11.6 seconds including generation, with 19.7 seconds of process CPU time across cores. App memory (PSS) was 140,092 KiB before and 146,015 KiB after import. These samples include other app activity and do not measure peak memory. The release smoke test also opened the mixed PDF.
+
+An [in-place upgrade comparison](https://github.com/Shefin-z/Folio-Voice/actions/runs/50030271012) used a 1.0.5 debug build and a 1.0.6 candidate signed on the same runner. The existing book reopened and advanced beyond its prior position. Across seven five-second samples during background playback, median Folio process PSS fell from 117,791 KiB to 41,071 KiB. This excludes the separate speech engine. The comparison preceded the final call and video detection changes. Cold-start figures from this run were discarded because the baseline launch measurement reported the system launcher.
 
 The hosted emulator has no physical audio output. Tests measure speech-engine callbacks, media state, sentence progress and service lifetime. They cannot establish audible quality, physical headset behavior, OPPO battery life or device temperature. No physical device settings were changed.
 
