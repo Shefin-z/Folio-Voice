@@ -66,9 +66,8 @@ def main():
     if 'origin' not in existing:
         git('remote', 'add', 'origin', f'https://github.com/{REPO}.git')
     assert git('remote', 'get-url', 'origin').stdout.strip() == f'https://github.com/{REPO}.git'
-    git('add', '.')
-    if git('diff', '--cached', '--name-only').stdout.strip():
-        git('commit', '-m', 'Build Folio Voice Android reader and tested interactive HTML preview')
+    if git('status', '--porcelain').stdout.strip():
+        raise RuntimeError('Commit the reviewed release files before publishing')
     git('push', '-u', 'origin', 'main')
     print('Repository', repo['html_url'], flush=True)
     try:

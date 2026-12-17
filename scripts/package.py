@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import shutil
+import subprocess
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
@@ -17,12 +18,10 @@ for label, path in apks.items():
 for name in ['README.md', 'FEATURES.md', 'DEPENDENCIES.md', 'TESTING.md', 'SOURCE_REVIEW.md', 'FIXES_1.0.1.md']:
     shutil.copy2(root / name, out / name)
 with zipfile.ZipFile(out / 'folio-voice-source.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
-    for file in root.rglob('*'):
-        rel = file.relative_to(root)
-        if any(x in {'.tools', '.gradle', '.kotlin', '.idea', 'build', 'dist', '.git', '__pycache__', 'node_modules'} for x in rel.parts):
-            continue
-        if file.is_file() and file.name != 'local.properties':
-            archive.write(file, rel)
+    tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root).decode('utf-8')
+    for rel in tracked.split('\0'):
+        if rel and (root / rel).is_file():
+            archive.write(root / rel, rel)
 reports = out / 'reports'
 reports.mkdir(exist_ok=True)
 for name, source in [('tests', 'app/build/reports/tests/testDebugUnitTest'), ('screens', 'app/build/screens')]:

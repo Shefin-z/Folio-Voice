@@ -2,6 +2,28 @@
 
 Validation uses Windows with JDK 21 and Android SDK 36, plus GitHub-hosted Linux runners. Gradle is pinned to 8.11.1. Physical OPPO/ColorOS checks have not been performed.
 
+## Version 1.0.6 validation
+
+The phone update moves from the 1.0.5 debug APK to an R8-optimized, non-debuggable release variant. The original development signing identity is deliberately retained for existing installations. The application ID is unchanged, the phone version code advances from 10 to 12, and the Room database remains at schema 2. The watch variant advances to code 13.
+
+| Local APK measurement | 1.0.5 phone | 1.0.6 universal | 1.0.6 ARM64 |
+| --- | ---: | ---: | ---: |
+| Download bytes | 121,183,390 | 53,435,667 | 23,349,329 |
+| Uncompressed DEX bytes | 71,605,764 | 4,447,108 | 4,447,108 |
+| Native OCR bytes | 41,033,660 | 41,033,660 | 11,064,544 |
+
+The universal package covers all four previous processor architectures. ARM64 includes only its own libraries. Both retain the same offline OCR model. The runtime dependency tree confirmed Bouncy Castle 1.72 arrives through PDFBox. R8 removes unreachable code without a blanket exclusion of that dependency. No runtime library was added. Reader pages and OCR still use Android PdfRenderer. The optional PDFBox JPEG 2000 decoder was absent in 1.0.5 and remains absent.
+
+All 35 local tests passed, including 22 private EPUB imports. One of those books contained over 1.1 million sentences. Android lint reported zero errors and 20 warnings, including dependency versions and warnings in transitive Bouncy Castle code. The phone APK has no internet permission. The original and new APKs were checked with aapt and apksigner.
+
+[Hosted Android checks](https://github.com/Shefin-z/Folio-Voice/actions/runs/50029673014) and [emulator tests](https://github.com/Shefin-z/Folio-Voice/actions/runs/50029672894) passed on code commit 3f865cd. Android 10 x86_64 ran eSpeak offline on a generated EPUB. Tests checked moving back to the library, switching to Settings, progress with the screen locked, pause and resume via media controls, notification Stop, reading-position persistence, and recovery from transient audio focus loss unless manually paused. Testing used a synthetic audio focus request. No real phone call was placed.
+
+A release-build check caught a media Stop key that never reached the app while a separate TTS process rendered audio. The fix primes Android's audio route with one 50 ms silent buffer on playback start, with no loop. The final release test recorded Folio as the media-button target, increasing playback position with the screen off, and no Folio playback service or narration wake lock after Stop.
+
+The mixed PDF test checked 120 selectable pages and two image-only pages, OCR text, page order and navigation. The 122-page fixture took 11.1 seconds including generation, with 18.6 seconds of process CPU time across cores. App memory (PSS) was 121,797 KiB before and 148,048 KiB after import. These samples include other app activity and do not measure peak memory. The release smoke test also opened the mixed PDF.
+
+The hosted emulator has no physical audio output. Tests measure speech-engine callbacks, media state, sentence progress and service lifetime. They cannot establish audible quality, physical headset behavior, OPPO battery life or device temperature. No physical device settings were changed.
+
 ## Version 1.0.5 validation
 
 The final local build passed all 34 tests, including the 22-book private EPUB corpus. Android lint reported zero errors. A controlled speech-engine test deliberately blocks synthesis and stop calls while the reader pauses and navigates. The pause request returned in under 1 ms in that simulated test, and navigation remained responsive while the stop command was blocked. Ordered progress saves also passed a regression check using rapid position changes across chapters.

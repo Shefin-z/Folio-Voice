@@ -1,9 +1,11 @@
-Folio Voice 1.0.5 improves responsiveness during narration, navigation and chapter changes.
+## Folio Voice 1.0.6
 
-- Speech engine requests and stopping run on an ordered background worker, with unchanged offline voice support.
-- Playback saves reading positions and chapter progress asynchronously in ordered transactions, so it does not wait on storage for the next sentence.
-- Recent chapters are cached, and the next chapter is prepared in the background within memory limits.
-- The library query rests when the library is off-screen, and the reader updates only the paragraphs and controls that need to change.
-- Resume and seek avoid unnecessary engine configuration and foreground service restart.
+**For the OPPO Find X9, download `folio-voice-phone-arm64.apk` and choose Update.** Use `folio-voice-phone-universal.apk` if you need another Android processor. Install only one phone APK. Both are signed with the original development certificate to support in-place upgrades.
 
-The signed phone APK updates version 1.0.4 and keeps the existing library schema and preferences.
+- Keep listening while switching apps, returning to the same book or turning off the display.
+- Pause during a temporary audio interruption and resume when Android returns audio focus, unless you paused manually.
+- Release the playback wake lock while paused. Stop and book completion also close the speech session and clear prefetched text.
+- Import PDF pages sequentially and reuse offline OCR only for pages without extractable text.
+- Download a smaller, non-debuggable APK with code and resource shrinking. The reader design, library schema and offline voices are unchanged.
+
+See [validation and remaining device checks](https://github.com/Shefin-z/Folio-Voice/blob/v1.0.6/TESTING.md).
