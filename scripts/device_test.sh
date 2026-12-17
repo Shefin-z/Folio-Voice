@@ -20,6 +20,10 @@ sleep 10
 adb shell settings put secure tts_default_synth com.reecedunn.espeak
 adb shell svc wifi disable
 adb shell svc data disable
+if [[ "${COMPARE:-}" == true ]]; then
+  python3 -u scripts/compare_playback.py
+  exit 0
+fi
 adb shell locksettings set-disabled false
 adb shell settings put secure lock_screen_lock_after_timeout 0
 ./gradlew connectedDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.requireKeyguard=true "-Pandroid.testInstrumentationRunnerArguments.screenOffSeconds=${SCREEN_OFF_SECONDS:-24}"
