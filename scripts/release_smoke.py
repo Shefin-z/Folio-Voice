@@ -76,6 +76,29 @@ if __name__ == "__main__":
         def capture(stage):
             for name in ["media_session", "power"]:
                 Path(f"device-reports/{stage}-{name}.txt").write_text(shell("dumpsys", name))
+        # The emulator modem receives a synthetic incoming call. This script
+        # refuses to run outside a CI emulator and never dials out.
+        def await_state(code):
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                dump = shell("dumpsys", "media_session")
+                if f"state=PlaybackState {{state={code}," in dump and "dev.folio.voice/Folio" in dump:
+                    return
+                time.sleep(.4)
+            raise AssertionError(dump)
+        try:
+            print(adb("emu", "gsm", "call", "5550199"))
+            time.sleep(2)
+            capture("ringing")
+            await_state(2)
+            print("Incoming emulator call paused the book")
+        finally:
+            print(adb("emu", "gsm", "cancel", "5550199"))
+        await_state(3)
+        resumed = position()
+        time.sleep(7)
+        assert position() > resumed
+        print("Narration resumed after the call")
         capture("playing")
         shell("input", "keyevent", "KEYCODE_MEDIA_STOP")
         time.sleep(3)

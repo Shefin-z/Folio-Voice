@@ -58,6 +58,43 @@ class DeviceReaderTest {
             assertNotNull(back);back.click()
         }
     }
+    @Test fun videoAudioPausesEvenWithoutFocusAndDoesNotRestartTheBook(){
+        val id=importBook(fixture("Long"))
+        startLibrary()
+        val player=app.player
+        instrument.runOnMainSync {player.changeEngine("com.reecedunn.espeak")}
+        waitFor("Speech engine did not initialize"){!player.speech.catalog.value.loading}
+        scenario!!.onActivity {it.open(id,play=true)}
+        waitFor("Narration did not advance",45){player.state.value.pos>0 && player.state.value.playing}
+        val audio=app.getSystemService(android.media.AudioManager::class.java)
+        val movie=android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MOVIE).build()
+        val samples=ShortArray(32000)
+        val track=android.media.AudioTrack.Builder().setAudioAttributes(movie)
+            .setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(16000)
+                .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+            .setBufferSizeInBytes(samples.size*2).setTransferMode(android.media.AudioTrack.MODE_STATIC).build()
+        try {
+            assertEquals(samples.size,track.write(samples,0,samples.size))
+            track.play()
+            waitFor("No-focus video mixed with narration",5){!player.state.value.playing}
+        } finally {track.release()}
+        val paused=player.state.value.pos
+        SystemClock.sleep(1500)
+        assertFalse(player.state.value.playing)
+        assertEquals(paused,player.state.value.pos)
+        instrument.runOnMainSync {player.play()}
+        waitFor("Manual resume failed"){player.state.value.pos>paused && player.state.value.playing}
+        val request=android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(movie).setOnAudioFocusChangeListener { }.build()
+        try {
+            assertEquals(android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED,audio.requestAudioFocus(request))
+            waitFor("Video focus did not pause narration"){!player.state.value.playing}
+        } finally {audio.abandonAudioFocusRequest(request)}
+        SystemClock.sleep(1200)
+        assertFalse(player.state.value.playing)
+    }
     @Test fun temporaryFocusLossResumesUnlessManuallyPaused(){
         val id=importBook(fixture("Long"))
         startLibrary()

@@ -190,7 +190,9 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
         LaunchedEffect(r.book?.id,r.chapter?.start){
             val next=r.book?.id?.let {id -> r.chapter?.start?.let {id to it}}
             if(next!=null && lastChapter?.first==next.first && lastChapter!=next && p.on("flip")){
-                runCatching {android.media.MediaPlayer.create(this@Home,R.raw.page)?.apply {setOnCompletionListener {it.release()};start()}}
+                runCatching {android.media.MediaPlayer.create(this@Home,R.raw.page,
+                    android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),0)?.apply {setOnCompletionListener {it.release()};start()}}
             }
             lastChapter=next
         }

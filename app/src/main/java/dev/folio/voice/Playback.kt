@@ -22,23 +22,39 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
     private val session by lazy { MediaSession(this,"Folio") }
     private val launch by lazy { PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java).putExtra("reader",true),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }
     private val wake by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"folio:narration").apply { setReferenceCounted(false) } }
-    private var resume=false
+    private val interruptions=InterruptionGate()
     private var transient=false
     private var foreground=false
     private var hasNotice=false
     private var dismissal:Job?=null
     private var awake:Job?=null
     private var routing:Job?=null
+    private val monitor by lazy {
+        InterruptionMonitor(audio,mainExecutor,
+            onCall={active -> interruptions.mode(active);syncInterruption()},
+            onMedia={player.pause()})
+    }
+    private fun syncInterruption(){
+        if(interruptions.blocked && player.state.value.playing){
+            interruptions.interrupted()
+            transient=true
+            try {player.pause()} finally {transient=false}
+        } else if(interruptions.takeResume()) player.play()
+    }
     private val focus by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(speechAudio).setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener { change ->
-                when(change){
-                    AudioManager.AUDIOFOCUS_GAIN -> if(resume){ resume=false; player.play() }
+                if(foreground) when(change){
+                    AudioManager.AUDIOFOCUS_GAIN -> {
+                        interruptions.focus(true)
+                        if(Build.VERSION.SDK_INT>=31) interruptions.mode(callMode(audio.mode))
+                        syncInterruption()
+                    }
                     AudioManager.AUDIOFOCUS_LOSS -> player.pause()
-                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> if(player.state.value.playing){
-                        transient=true
-                        try { player.pause(); resume=true } finally { transient=false }
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                        interruptions.focus(false)
+                        syncInterruption()
                     }
                 }
             }.build()
@@ -107,7 +123,10 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
                 dismissal?.cancel()
                 session.isActive=true
                 if(!r.playing) paused()
+                else if(callMode(audio.mode)) player.pause()
                 else if(audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    interruptions.reset()
+                    monitor.start()
                     awake?.cancel()
                     awake=scope.launch {
                         while(isActive){
@@ -206,7 +225,8 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
         // Keep the existing foreground session through a call. A new service
         // launch from the background may be denied after the interruption.
         if(transient) return
-        resume=false
+        interruptions.reset()
+        monitor.stop()
         audio.abandonAudioFocusRequest(focus)
         if(foreground){ stopForeground(STOP_FOREGROUND_DETACH); foreground=false }
         if(hasNotice){
@@ -216,7 +236,8 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
     }
     fun finishPlayback(releaseEngine:Boolean=true){
         dismissal?.cancel()
-        resume=false
+        interruptions.reset()
+        monitor.stop()
         if(releaseEngine && !player.state.value.playing) player.releaseIdleResources()
         hasNotice=false
         notifications.cancel(7)
@@ -256,6 +277,7 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
             player.service=null
             if(player.state.value.playing) player.pause()
         }
+        monitor.stop()
         scope.cancel()
         if(wake.isHeld) wake.release()
         audio.abandonAudioFocusRequest(focus)

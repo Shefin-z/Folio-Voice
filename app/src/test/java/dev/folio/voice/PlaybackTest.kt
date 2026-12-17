@@ -57,6 +57,42 @@ class PlaybackTest {
         }
         fail("Timed out")
     }
+    @Test fun aCallAndFocusLossMustBothClearBeforeResuming(){
+        for(callFirst in listOf(true,false)){
+            val gate=InterruptionGate()
+            gate.mode(true)
+            gate.focus(false)
+            gate.interrupted()
+            if(callFirst)gate.mode(false) else gate.focus(true)
+            assertFalse(gate.takeResume())
+            if(callFirst)gate.focus(true) else gate.mode(false)
+            assertTrue(gate.takeResume())
+            assertFalse(gate.takeResume())
+            gate.mode(true)
+            gate.interrupted()
+            gate.reset()
+            gate.mode(false)
+            assertFalse(gate.takeResume())
+        }
+        assertTrue(callMode(android.media.AudioManager.MODE_RINGTONE))
+        assertTrue(callMode(android.media.AudioManager.MODE_IN_CALL))
+        assertTrue(callMode(android.media.AudioManager.MODE_IN_COMMUNICATION))
+        assertFalse(callMode(android.media.AudioManager.MODE_NORMAL))
+    }
+    @Test fun speechAndPageSoundsAreNotVideos(){
+        fun media(type:Int)=android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(type).build()
+        val movie=media(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
+        val music=media(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+        val effect=android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+        assertTrue(competingMedia(listOf(movie)))
+        assertTrue(competingMedia(listOf(speechAudio,music)))
+        assertFalse(competingMedia(listOf(speechAudio,effect)))
+        assertFalse(competingMedia(listOf(speechAudio)))
+        assertFalse(competingMedia(listOf(music)))
+    }
     @Test fun speechAndLearnMode(){
         val app=RuntimeEnvironment.getApplication() as Folio
         val id=runBlocking(Dispatchers.IO){
