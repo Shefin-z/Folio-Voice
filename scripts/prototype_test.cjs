@@ -40,7 +40,7 @@ const server=http.createServer((req,res)=>{const file=path.join(root,req.url.spl
  await check('Pronunciation matching, validation and persistence',async()=>{await action('nav:rules');await action('rule-new');await p.locator('#rule-pattern').fill('Mina');await p.locator('#rule-replace').fill('Meena');await action('rule-test');assert.match(await p.locator('#rule-result').innerText(),/Meena/);await action('rule-save:-1');await action('rule-new');await p.locator('#rule-pattern').fill('[');await p.locator('#rule-regex').check();await action('rule-save:-1');assert(await p.locator('#dialog').evaluate(el=>el.open));await action('dialog-close');await p.reload();await action('nav:rules');assert.equal(await p.locator('.rule-detail').count(),1)});
  await check('Dynamic local voice list and preview settings',async()=>{await action('nav:voice');assert.equal(await p.locator('#voice option').count(),2);await p.locator('#voice').selectOption('local-test');await p.locator('#rate').fill('130');await p.locator('#rate').dispatchEvent('change');await p.locator('#pitch').fill('90');await p.locator('#pitch').dispatchEvent('change');await p.locator('#preview-text').fill('Mina reads.');await action('preview');await p.waitForTimeout(30);const spoken=await p.evaluate(()=>window.__spoken.at(-1));assert.equal(spoken.text,'Meena reads.');assert.equal(spoken.rate,1.3);assert.equal(spoken.pitch,.9)});
  await check('Learn mode repeats and manual continuation',async()=>{await action('nav:learn');await p.locator('[data-setting=learn]').check();await p.locator('#gap').fill('0');await p.locator('#gap').dispatchEvent('change');await p.locator('#wait').fill('30');await p.locator('#wait').dispatchEvent('change');await p.evaluate(()=>window.__spoken=[]);await action('nav:reader');await action('sentence:0');await action('toggle');await p.locator('[data-action=continue]').waitFor();assert.equal(await p.evaluate(()=>window.__spoken.length),2);await action('continue');await p.waitForTimeout(500);assert(await p.evaluate(()=>window.__spoken.length>=4));await action('toggle');await action('nav:learn');await p.locator('[data-setting=learn]').uncheck()});
- await check('Sleep timer presets, validation and expiry',async()=>{await action('nav:sleep');await action('timer:15');assert.match(await p.locator('[data-countdown]').innerText(),/1[45]:/);await p.locator('#custom-minutes').fill('-1');await action('timer-custom');assert.match(await p.locator('#toast').innerText(),/between/);await p.locator('#custom-minutes').fill('1');await action('timer-custom');await p.clock.fastForward(61000);assert.equal(await p.locator('[data-countdown]').innerText(),'Off');await p.clock.resume()});
+ await check('Sleep timer presets, validation and expiry',async()=>{await action('nav:sleep');await action('timer:15');assert.match(await p.locator('.timer-status [data-countdown]').innerText(),/1[45]:/);await p.locator('#custom-minutes').fill('-1');await action('timer-custom');assert.match(await p.locator('#toast').innerText(),/between/);await p.locator('#custom-minutes').fill('1');await action('timer-custom');await p.clock.fastForward(61000);assert.equal(await p.locator('.timer-status [data-countdown]').innerText(),'Off');await p.clock.resume()});
  await check('TXT import, escaped content and backup round trip',async()=>{await action('nav:library');await action('add');await p.locator('#book-title').fill('My notes');await p.locator('#book-text').fill('A new sentence. <img src=x onerror=alert(1)>');await action('add-text');assert.equal(await p.locator('.sentence').count(),2);assert.equal(await p.locator('.reader img').count(),0);await action('nav:settings');const dlPromise=p.waitForEvent('download');await action('export');const dl=await dlPromise;const file=await dl.path();assert.equal(JSON.parse(fs.readFileSync(file,'utf8')).folioPreview,1);await action('reset');await action('reset-confirm');assert.equal(await p.locator('.book-row').count(),2);await action('nav:settings');const chooser=p.waitForEvent('filechooser');await action('restore');await(await chooser).setFiles(file);await p.locator('.book-row').filter({hasText:'My notes'}).waitFor();assert.equal(await p.locator('.book-row').count(),3)});
  await check('Mobile layout and media controls',async()=>{await p.setViewportSize({width:390,height:844});await action('open:ferry');await p.screenshot({path:path.join(output,'mobile-reader.png')});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));await action('nav:notification');await action('next');await p.screenshot({path:path.join(output,'mobile-media.png')});assert.match(await p.locator('.notification').innerText(),/Folio Voice/) });
  await check('File picker import and book removal',async()=>{
@@ -54,6 +54,40 @@ const server=http.createServer((req,res)=>{const file=path.join(root,req.url.spl
  await check('All preview screens and narrow responsive layout',async()=>{
   for(const screen of ['library','reader','contents','voice','appearance','marks','rules','sleep','learn','settings','notification']){await action('nav:'+screen);assert(await p.locator('#app').isVisible())}
   for(const width of [320,390,768,1440]){await p.setViewportSize({width,height:900});assert(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth))}
+ });
+ await check('Redesigned reading tabs, active chapter and compact player',async()=>{
+  await p.setViewportSize({width:390,height:844});
+  await action('nav:library');await action('open:ferry');await action('nav:cover');
+  assert.match(await p.locator('.cover-page').innerText(),/The Night Ferry/);
+  await action('nav:contents');await action('chapter:2');await action('nav:contents');
+  assert.match(await p.locator('.chapter-row.active').innerText(),/Currently reading.*The new shore/s);
+  await action('nav:reader');await p.locator('#app').evaluate(el=>{
+   const target=el.querySelector('.reader');
+   for(const [type,x] of [['touchstart',280],['touchend',60]]){
+    target.dispatchEvent(new TouchEvent(type,{bubbles:true,changedTouches:[new Touch({identifier:1,target,clientX:x,clientY:210})]}))
+   }
+  });
+  assert.equal(await p.locator('#app').getAttribute('data-page'),'sleep');
+  const minutes=Number(await p.locator('#custom-minutes').inputValue());await action('timer-adjust:5');assert.equal(await p.locator('#custom-minutes').inputValue(),String(minutes+5));
+  await action('nav:reader');assert(await p.locator('.compact-player').evaluate(e=>e.offsetHeight<100));
+  await p.locator('#app [data-action="nav:voice"]').first().click();await action('back');
+  assert.equal(await p.locator('#app').getAttribute('data-page'),'reader');
+ });
+ await check('Folder scan preview imports only checked TXT documents',async()=>{
+  const dir=fs.mkdtempSync(path.join(output,'folder-fixture-'));
+  fs.writeFileSync(path.join(dir,'Selected book.txt'),'A selected book. Its second sentence.');
+  fs.writeFileSync(path.join(dir,'Unselected book.txt'),'A book to leave out.');
+  try{
+   await action('nav:library');await action('scan-folder');
+   const chosen=p.waitForEvent('filechooser');await action('folder-picker');await(await chosen).setFiles(dir);
+   await p.locator('.folder-choice').filter({hasText:/^Selected book.txt/}).waitFor();
+   assert(await p.locator('[data-action=folder-import]').isDisabled());
+   await p.locator('.folder-choice').filter({hasText:/^Selected book.txt/}).locator('input').check();
+   await action('folder-import');
+   await p.locator('.book-row').filter({hasText:'Selected book'}).waitFor();
+   assert.equal(await p.locator('.book-row').filter({hasText:'Selected book'}).count(),1);
+   assert.equal(await p.locator('.book-row').filter({hasText:'Unselected book'}).count(),0);
+  }finally{for(const name of fs.readdirSync(dir))fs.unlinkSync(path.join(dir,name));fs.rmdirSync(dir)}
  });
  await check('No uncaught browser errors',async()=>assert.deepEqual(errors,[]));
  fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({tests:results.length,failures:0,results},null,2));
