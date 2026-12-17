@@ -1,0 +1,81 @@
+"""Exercise the minified app on the disposable GitHub Android emulator."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+
+def adb(*args):
+    return subprocess.check_output(["adb", *args], text=True, timeout=60)
+
+
+def shell(*args):
+    return adb("shell", *args)
+
+
+def find(label, timeout=50):
+    deadline = time.monotonic() + timeout
+    labels = []
+    while time.monotonic() < deadline:
+        result = shell("uiautomator", "dump", "/sdcard/folio-ui.xml")
+        if "dumped" not in result:
+            continue
+        root = ET.fromstring(shell("cat", "/sdcard/folio-ui.xml"))
+        labels = []
+        for node in root.iter("node"):
+            attrs = node.attrib
+            labels.extend([attrs["text"], attrs["content-desc"]])
+            if label in (attrs["content-desc"], attrs["text"]):
+                return list(map(int, re.findall(r"[0-9]+", attrs["bounds"])))
+    raise AssertionError((label, [x for x in labels if x]))
+
+
+def view(name, mime):
+    print(shell("am", "start", "-W", "-n", "dev.folio.voice/.MainActivity",
+                "-a", "android.intent.action.VIEW", "-t", mime, "-d",
+                "content://dev.folio.voice.test.fixtures/" + name))
+
+
+def position():
+    dump = shell("dumpsys", "media_session")
+    start = dump.find("dev.folio.voice/Folio")
+    if start < 0:
+        start = dump.find("package=dev.folio.voice")
+    match = re.search(r"state=PlaybackState \{state=3, position=([0-9]+)", dump[start:])
+    if not match:
+        raise AssertionError(dump)
+    return int(match.group(1))
+
+
+if __name__ == "__main__":
+    if os.getenv("GITHUB_ACTIONS") != "true" or shell("getprop", "ro.kernel.qemu").strip() != "1":
+        raise SystemExit("Requires the disposable CI emulator")
+    Path("device-reports").mkdir(exist_ok=True)
+    print(adb("install", "-r", "app/build/outputs/apk/release/app-release.apk"))
+    print(adb("install", "-r", "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"))
+    view("Mixed-release", "application/pdf")
+    find("Printed river page 1", 100)
+    print("Minified PDF opened")
+    view("Long-release", "application/epub+zip")
+    find("Long reading")
+    x, y, right, bottom = find("Play")
+    shell("input", "tap", str((x + right) // 2), str((y + bottom) // 2))
+    find("Pause")
+    shell("input", "keyevent", "KEYCODE_HOME")
+    shell("input", "keyevent", "KEYCODE_SLEEP")
+    try:
+        time.sleep(4)
+        first = position()
+        time.sleep(15)
+        second = position()
+        assert second > first, (first, second)
+        print("Minified playback advanced", first, second)
+        Path("device-reports/release-meminfo.txt").write_text(shell("dumpsys", "meminfo", "dev.folio.voice"))
+        shell("input", "keyevent", "KEYCODE_MEDIA_STOP")
+        time.sleep(3)
+        assert "folio:narration" not in shell("dumpsys", "power").split("Wake Locks:")[-1]
+    finally:
+        shell("input", "keyevent", "KEYCODE_WAKEUP")
+        shell("wm", "dismiss-keyguard")

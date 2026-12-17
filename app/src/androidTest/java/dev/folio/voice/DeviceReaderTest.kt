@@ -58,6 +58,54 @@ class DeviceReaderTest {
             assertNotNull(back);back.click()
         }
     }
+    @Test fun temporaryFocusLossResumesUnlessManuallyPaused(){
+        val id=importBook(fixture("Long"))
+        startLibrary()
+        val player=app.player
+        instrument.runOnMainSync {player.changeEngine("com.reecedunn.espeak")}
+        waitFor("Speech engine did not initialize"){!player.speech.catalog.value.loading}
+        scenario!!.onActivity {it.open(id,play=true)}
+        waitFor("Narration did not advance",45){player.state.value.pos>0 && player.state.value.playing}
+        val audio=app.getSystemService(android.media.AudioManager::class.java)
+        val interrupt=android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setOnAudioFocusChangeListener { }.build()
+        fun takeFocus(){
+            assertEquals(android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED,audio.requestAudioFocus(interrupt))
+            waitFor("Did not yield to temporary focus loss"){!player.state.value.playing}
+            assertTrue(player.service?.isForegroundPlayback()==true)
+            assertTrue(player.service?.holdsPlaybackLock()==false)
+        }
+        try {
+            takeFocus()
+            val at=player.state.value.pos
+            audio.abandonAudioFocusRequest(interrupt)
+            waitFor("Did not recover after interruption"){player.state.value.playing && player.state.value.pos>at}
+            takeFocus()
+            instrument.runOnMainSync {player.pause()}
+            audio.abandonAudioFocusRequest(interrupt)
+            SystemClock.sleep(1500)
+            assertFalse(player.state.value.playing)
+            assertFalse(player.service!!.isForegroundPlayback())
+        } finally { audio.abandonAudioFocusRequest(interrupt) }
+    }
+    @Test fun mixedPdfKeepsSelectableAndScannedPagesInOrder(){
+        val started=SystemClock.elapsedRealtime()
+        val cpu=android.os.Process.getElapsedCpuTime()
+        val before=Debug.getPss()
+        val id=importBook(fixture("Mixed"))
+        val pages=runBlocking(Dispatchers.IO){app.dao.chapters(id).first()}
+        assertEquals(122,pages.size)
+        fun text(i:Int)=app.directory(id).linesAt(pages[i-1]).joinToString(" ")
+        for(i in listOf(1,60,63,122)) assertTrue(text(i),text(i).contains("Printed river page $i"))
+        for(i in 61..62) assertTrue(text(i),text(i).contains("mountain",ignoreCase=true))
+        println("PDF elapsedMs=${SystemClock.elapsedRealtime()-started} cpuMs=${android.os.Process.getElapsedCpuTime()-cpu} beforeKiB=$before afterKiB=${Debug.getPss()}")
+        instrument.runOnMainSync {app.player.open(id)}
+        waitFor("PDF open failed"){app.player.state.value.book?.id==id}
+        for(i in listOf(61,122,1)){
+            instrument.runOnMainSync {app.player.seek(pages[i-1].start)}
+            waitFor("Wrong PDF page"){app.player.state.value.chapter?.page==i-1}
+        }
+    }
     @Test fun narrationWhileBackgroundedAndScreenOff(){
         val id=importBook(fixture("Long"))
         startLibrary()

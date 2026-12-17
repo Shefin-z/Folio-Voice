@@ -16,26 +16,30 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import java.io.*
 import java.security.MessageDigest
 
-fun pageBitmap(file:File,page:Int,edge:Int=2100):Bitmap {
+private fun renderer(file:File):PdfRenderer {
     val fd=ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY)
-    return fd.use {
-        PdfRenderer(it).use { renderer ->
-            renderer.openPage(page).use { p ->
-                val scale=edge.toFloat()/maxOf(p.width,p.height)
-                val bitmap=Bitmap.createBitmap((p.width*scale).toInt().coerceAtLeast(1),(p.height*scale).toInt().coerceAtLeast(1),Bitmap.Config.ARGB_8888)
-                bitmap.eraseColor(Color.WHITE)
-                p.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                bitmap
-            }
-        }
-    }
+    // PdfRenderer owns the descriptor once construction succeeds.
+    try { return PdfRenderer(fd) } catch(t:Throwable){fd.close();throw t}
 }
+private fun PdfRenderer.renderPage(page:Int,edge:Int):Bitmap = openPage(page).use { p ->
+    val scale=edge.toFloat()/maxOf(p.width,p.height)
+    val bitmap=Bitmap.createBitmap((p.width*scale).toInt().coerceAtLeast(1),(p.height*scale).toInt().coerceAtLeast(1),Bitmap.Config.ARGB_8888)
+    try {
+        bitmap.eraseColor(Color.WHITE)
+        p.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        bitmap
+    } catch(t:Throwable){bitmap.recycle();throw t}
+}
+fun pageBitmap(file:File,page:Int,edge:Int=2100):Bitmap =
+    renderer(file).use { it.renderPage(page,edge) }
+
 fun sampled(file:File,edge:Int):Bitmap? {
     require(edge>0)
     val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true; inSampleSize=1 }
@@ -45,14 +49,34 @@ fun sampled(file:File,edge:Int):Bitmap? {
     opts.inJustDecodeBounds=false
     return BitmapFactory.decodeFile(file.path,opts)
 }
-private suspend fun recognize(bitmap:Bitmap):String {
-    val engine=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-    return try { engine.process(InputImage.fromBitmap(bitmap,0)).await().text }
-    finally { engine.close(); bitmap.recycle() }
+// Scope one recognizer to an import, allocating it only for image-only pages.
+private class Ocr:Closeable {
+    private val client=lazy {TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)}
+    suspend fun read(bitmap:Bitmap):String {
+        // Await native processing even on cancellation before recycling its input.
+        return try {
+            withContext(NonCancellable){client.value.process(InputImage.fromBitmap(bitmap,0)).await().text}
+        } finally { bitmap.recycle() }
+    }
+    override fun close(){if(client.isInitialized())client.value.close()}
 }
-private fun Bitmap.jpeg():ByteArray=ByteArrayOutputStream().use {
-    compress(Bitmap.CompressFormat.JPEG,86,it); recycle(); it.toByteArray()
+
+// PDFTextStripper normally walks the whole page tree even for a single-page range.
+// The outer loop supplies each page once and handles pages without content streams.
+private class PageStripper:PDFTextStripper() {
+    private lateinit var selected:com.tom_roush.pdfbox.pdmodel.PDPage
+    init { startPage=0 }
+    override fun processPages(pages:com.tom_roush.pdfbox.pdmodel.PDPageTree) {
+        if(selected.hasContents()) processPage(selected)
+    }
+    fun extract(doc:PDDocument,page:com.tom_roush.pdfbox.pdmodel.PDPage):String {
+        selected=page
+        return getText(doc).trim()
+    }
 }
+private fun Bitmap.jpeg():ByteArray=try {
+    ByteArrayOutputStream().use {compress(Bitmap.CompressFormat.JPEG,86,it);it.toByteArray()}
+} finally {recycle()}
 private fun sniffFormat(file:File):String {
     val header=file.inputStream().use {input -> val bytes=ByteArray(128);bytes.copyOf(input.read(bytes).coerceAtLeast(0))}
     if(header.take(2)==listOf(80.toByte(),75.toByte())){
@@ -77,13 +101,13 @@ class Importer(val app:Folio){
     val status=MutableStateFlow("")
     val lock=Mutex()
     private val cr=app.contentResolver
-    private suspend fun pdf(file:File):Manuscript {
+    private suspend fun pdf(file:File,savePart:(Manuscript,Part)->Unit):Manuscript {
         PDFBoxResourceLoader.init(app)
         return PDDocument.load(file,MemoryUsageSetting.setupMixed(16L*1024*1024).setTempDir(app.cacheDir)).use { doc ->
             require(!doc.isEncrypted && doc.currentAccessPermission.canExtractContent()) { "Protected PDF" }
             val info=doc.documentInformation
             val m=Manuscript(info.title.orEmpty(),info.author.orEmpty(),doc.documentCatalog.language.orEmpty())
-            val stripper=PDFTextStripper()
+            val stripper=PageStripper()
             val labels=mutableMapOf<Int,String>()
             runCatching {
                 val root=doc.documentCatalog.documentOutline
@@ -96,19 +120,23 @@ class Importer(val app:Folio){
                 }
             }
             var total=0
-            for(i in 0 until doc.numberOfPages){
-                status.value="Reading page ${i+1} of ${doc.numberOfPages}"
-                stripper.startPage=i+1
-                stripper.endPage=i+1
-                val text=stripper.getText(doc).trim().ifBlank {
-                    status.value="Recognizing page ${i+1} on device"
-                    recognize(pageBitmap(file,i))
+            val pages=doc.numberOfPages
+            renderer(file).use { raster ->
+                Ocr().use { ocr ->
+                    for((i,page) in doc.pages.withIndex()){
+                        currentCoroutineContext().ensureActive()
+                        status.value="Reading page ${i+1} of $pages"
+                        val text=stripper.extract(doc,page).ifBlank {
+                            status.value="Recognizing page ${i+1} on device"
+                            ocr.read(raster.renderPage(i,2100))
+                        }
+                        total+=text.length
+                        require(total<24*1024*1024) { "PDF text exceeds 24 MiB" }
+                        savePart(m,Part(labels[i] ?: "Page ${i+1}",text,i))
+                    }
                 }
-                total+=text.length
-                require(total<24*1024*1024) { "PDF text exceeds 24 MiB" }
-                m.parts.add(Part(labels[i] ?: "Page ${i+1}",text,i))
+                if(pages>0) m.cover=raster.renderPage(0,420).jpeg()
             }
-            if(doc.numberOfPages>0) m.cover=pageBitmap(file,0,420).jpeg()
             m
         }
     }
@@ -132,6 +160,7 @@ class Importer(val app:Folio){
     }
     suspend fun add(uri:Uri?=null,shared:String?=null,name:String?=null):String=withContext(Dispatchers.IO){
         lock.withLock {
+            var staging:File?=null
             val file=File.createTempFile("incoming-",".tmp",app.cacheDir)
             try {
                 require(uri==null || uri.scheme=="content") { "Choose a file using the Android picker." }
@@ -174,9 +203,10 @@ class Importer(val app:Folio){
                 val stage=File(app.cacheDir,"incoming-$id")
                 stage.deleteRecursively()
                 check(stage.mkdirs()) { "Unable to prepare book storage" }
+                staging=stage
                 val chapters=mutableListOf<Chapter>()
                 var count=0
-                val previous=if(old==null) emptyMap() else app.dao.chaptersAll().filter {it.book==id}.associateBy {it.start}
+                val previous=if(old==null) emptyMap() else app.dao.chapters(id).first().associateBy {it.start}
                 val excluded=previous.values.filter {it.excluded}.map {it.start}.toSet()
                 fun savePart(metadata:Manuscript,part:Part){
                     val lines=sentences(part.text,metadata.lang)
@@ -190,9 +220,9 @@ class Importer(val app:Folio){
                     status.value="Importing $title · ${chapters.size} sections"
                 }
                 val book=when(ext){
-                    "pdf" -> pdf(file)
+                    "pdf" -> pdf(file,::savePart)
                     "jpg","jpeg","png","bmp","webp" -> Manuscript(cover=sampled(file,480)?.jpeg()).apply {
-                        parts.add(Part("Image",recognize(requireNotNull(sampled(file,2600)))))
+                        parts.add(Part("Image",Ocr().use { it.read(requireNotNull(sampled(file,2600))) }))
                     }
                     else -> try {parse(file,ext,if(ext=="epub") ::savePart else null)}
                         catch(e:java.util.zip.ZipException){throw IllegalArgumentException("This is not a valid $ext archive. Download the book again or choose the original EPUB file instead of an extracted folder.",e)}
@@ -212,7 +242,7 @@ class Importer(val app:Folio){
                         old?.opened ?: 0,old?.pos?.coerceIn(0,count-1) ?: 0,old?.finished ?: false,chapters.sumOf {it.readCount}))
                 }
                 id
-            } finally {file.delete(); status.value=""}
+            } finally {file.delete(); staging?.deleteRecursively(); status.value=""}
         }
     }
 }

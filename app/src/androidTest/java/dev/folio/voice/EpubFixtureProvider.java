@@ -15,10 +15,11 @@ import java.util.zip.*;
 /** Test-only, framework-only provider. Contains no user documents or private files. */
 public final class EpubFixtureProvider extends ContentProvider {
     @Override public boolean onCreate() { return true; }
-    @Override public String getType(Uri uri) { return "application/epub+zip"; }
+    private boolean pdf(Uri uri){return uri.getLastPathSegment().startsWith("Mixed-");}
+    @Override public String getType(Uri uri) { return pdf(uri)?"application/pdf":"application/epub+zip"; }
     @Override public Cursor query(Uri uri,String[] p,String s,String[] a,String sort) {
         MatrixCursor result=new MatrixCursor(new String[]{OpenableColumns.DISPLAY_NAME});
-        result.addRow(new Object[]{"fixture.epub"});return result;
+        result.addRow(new Object[]{pdf(uri)?"fixture.pdf":"fixture.epub"});return result;
     }
     @Override public Uri insert(Uri uri,ContentValues v){return null;}
     @Override public int delete(Uri uri,String s,String[] a){return 0;}
@@ -29,8 +30,30 @@ public final class EpubFixtureProvider extends ContentProvider {
     private static void text(ZipOutputStream z,String name,String data)throws IOException {
         entry(z,name,data.getBytes(StandardCharsets.UTF_8));
     }
+    private ParcelFileDescriptor mixedPdf(String key)throws FileNotFoundException {
+        File file=new File(getContext().getCacheDir(),key+".pdf");
+        android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        paint.setTextSize(24);
+        try(android.graphics.pdf.PdfDocument pdf=new android.graphics.pdf.PdfDocument();
+            FileOutputStream stream=new FileOutputStream(file)){
+            Bitmap image=Bitmap.createBitmap(600,200,Bitmap.Config.ARGB_8888);
+            image.eraseColor(android.graphics.Color.WHITE);
+            new android.graphics.Canvas(image).drawText("Scanned mountain river",40,100,paint);
+            for(int i=1;i<=122;i++){
+                android.graphics.pdf.PdfDocument.Page page=pdf.startPage(
+                    new android.graphics.pdf.PdfDocument.PageInfo.Builder(600,800,i).create());
+                if(i==61 || i==62)page.getCanvas().drawBitmap(image,0,0,null);
+                else page.getCanvas().drawText("Printed river page "+i,40,100,paint);
+                pdf.finishPage(page);
+            }
+            pdf.writeTo(stream);
+            image.recycle();
+        }catch(IOException e){throw new FileNotFoundException(e.getMessage());}
+        return ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY);
+    }
     @Override public ParcelFileDescriptor openFile(Uri uri,String mode)throws FileNotFoundException {
         String key=uri.getLastPathSegment().replaceAll("[^A-Za-z0-9-]","");
+        if(pdf(uri))return mixedPdf(key);
         File file=new File(getContext().getCacheDir(),key+".epub");
         try(ZipOutputStream z=new ZipOutputStream(new FileOutputStream(file))){
             byte[] mime="application/epub+zip".getBytes(StandardCharsets.US_ASCII);

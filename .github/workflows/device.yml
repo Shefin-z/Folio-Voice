@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['app/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', 'scripts/device_test.sh', '.github/workflows/device.yml']
+    paths: ['app/**', 'gradle/**', '*.gradle.kts', 'gradle.properties', 'scripts/device_test.sh', 'scripts/release_smoke.py', '.github/workflows/device.yml']
 permissions:
   contents: read
 jobs:
