@@ -7,8 +7,13 @@ import zipfile
 root = Path(__file__).resolve().parents[1]
 out = root / 'dist'
 out.mkdir(exist_ok=True)
-for module, label in [('app', 'folio-voice-phone-debug.apk'), ('wear', 'folio-voice-watch-debug.apk')]:
-    shutil.copy2(root / module / 'build/outputs/apk/debug' / f'{module}-debug.apk', out / label)
+apks = {
+    'folio-voice-phone-arm64.apk': 'app/build/outputs/apk/release/app-arm64-v8a-release.apk',
+    'folio-voice-phone-universal.apk': 'app/build/outputs/apk/release/app-universal-release.apk',
+    'folio-voice-watch.apk': 'wear/build/outputs/apk/release/wear-release.apk',
+}
+for label, path in apks.items():
+    shutil.copy2(root / path, out / label)
 for name in ['README.md', 'FEATURES.md', 'DEPENDENCIES.md', 'TESTING.md', 'SOURCE_REVIEW.md', 'FIXES_1.0.1.md']:
     shutil.copy2(root / name, out / name)
 with zipfile.ZipFile(out / 'folio-voice-source.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
@@ -32,6 +37,6 @@ with zipfile.ZipFile(out / 'folio-voice-html-preview.zip', 'w', zipfile.ZIP_DEFL
     for file in (root / 'docs').rglob('*'):
         if file.is_file():
             archive.write(file, file.relative_to(root / 'docs'))
-files = sorted(x for x in out.iterdir() if x.suffix in {'.apk', '.zip'})
+files = sorted(out / name for name in [*apks, 'folio-voice-source.zip', 'folio-voice-html-preview.zip'])
 (out / 'SHA256SUMS.txt').write_text('\n'.join(f'{hashlib.file_digest(f.open("rb"), "sha256").hexdigest()}  {f.name}' for f in files) + '\n')
 print('\n'.join(f'{f.name}  {f.stat().st_size:,} bytes' for f in files))

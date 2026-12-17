@@ -34,8 +34,8 @@ public final class EpubFixtureProvider extends ContentProvider {
         File file=new File(getContext().getCacheDir(),key+".pdf");
         android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         paint.setTextSize(24);
-        try(android.graphics.pdf.PdfDocument pdf=new android.graphics.pdf.PdfDocument();
-            FileOutputStream stream=new FileOutputStream(file)){
+        android.graphics.pdf.PdfDocument pdf=new android.graphics.pdf.PdfDocument();
+        try(FileOutputStream stream=new FileOutputStream(file)){
             Bitmap image=Bitmap.createBitmap(600,200,Bitmap.Config.ARGB_8888);
             image.eraseColor(android.graphics.Color.WHITE);
             new android.graphics.Canvas(image).drawText("Scanned mountain river",40,100,paint);
@@ -49,6 +49,7 @@ public final class EpubFixtureProvider extends ContentProvider {
             pdf.writeTo(stream);
             image.recycle();
         }catch(IOException e){throw new FileNotFoundException(e.getMessage());}
+        finally {pdf.close();}
         return ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY);
     }
     @Override public ParcelFileDescriptor openFile(Uri uri,String mode)throws FileNotFoundException {

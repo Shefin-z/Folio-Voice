@@ -72,6 +72,7 @@ class DeviceReaderTest {
         fun takeFocus(){
             assertEquals(android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED,audio.requestAudioFocus(interrupt))
             waitFor("Did not yield to temporary focus loss"){!player.state.value.playing}
+            instrument.waitForIdleSync()
             assertTrue(player.service?.isForegroundPlayback()==true)
             assertTrue(player.service?.holdsPlaybackLock()==false)
         }
@@ -136,6 +137,9 @@ class DeviceReaderTest {
         try {
             device.sleep()
             waitFor("Display remained on"){!power.isInteractive}
+            val keyguard=app.getSystemService(android.app.KeyguardManager::class.java)
+            if(InstrumentationRegistry.getArguments().getString("requireKeyguard")=="true")
+                waitFor("Keyguard did not lock",12){keyguard.isKeyguardLocked}
             val start=SystemClock.elapsedRealtime()
             var last=player.state.value.pos
             var sample=0

@@ -149,6 +149,39 @@ class PlaybackTest {
             until {engine.isShutdown}
         }
     }
+    @Test fun reopeningTheActiveBookKeepsPlayingAndIdleShutdownIsReversible(){
+        val app=RuntimeEnvironment.getApplication() as Folio
+        val id=runBlocking(Dispatchers.IO){
+            app.settings.edit {it[stringPreferencesKey("language")]="en-US"}
+            app.importer.add(shared="The first line. The second line.",name="Background.txt")
+        }
+        ShadowTextToSpeech.addVoice(Voice("Local",Locale.US,Voice.QUALITY_NORMAL,Voice.LATENCY_NORMAL,false,emptySet()))
+        val n=app.player
+        n.open(id)
+        until {n.state.value.book?.id==id && ShadowTextToSpeech.getLastTextToSpeechInstance()!=null}
+        val first=ShadowTextToSpeech.getLastTextToSpeechInstance()
+        val original=Shadows.shadowOf(first) as EngineDouble
+        original.onInitListener.onInit(0)
+        until {!n.speech.catalog.value.loading}
+        n.play()
+        n.open(id)
+        n.releaseIdleResources()
+        assertTrue(n.state.value.playing)
+        assertFalse(original.isShutdown)
+        n.pause()
+        n.releaseIdleResources()
+        until {original.isShutdown}
+        n.play();n.begin()
+        until {ShadowTextToSpeech.getLastTextToSpeechInstance()!==first}
+        val restarted=Shadows.shadowOf(ShadowTextToSpeech.getLastTextToSpeechInstance()) as EngineDouble
+        restarted.onInitListener.onInit(0)
+        until {n.state.value.done || n.state.value.error!=null}
+        assertNull(n.state.value.error)
+        assertFalse(n.state.value.playing)
+        assertEquals(2,n.state.value.totalRead)
+        n.speech.release()
+        until {restarted.isShutdown}
+    }
     @Test fun automaticLanguageChoosesDownloadedDialect(){
         val online=Voice("online-au",Locale.forLanguageTag("en-AU"),Voice.QUALITY_NORMAL,Voice.LATENCY_NORMAL,true,emptySet())
         val local=Voice("offline-us",Locale.US,Voice.QUALITY_NORMAL,Voice.LATENCY_NORMAL,false,emptySet())

@@ -56,10 +56,17 @@ fun speechLanguage(doc:String,p:Options,catalog:Catalog):String {
 class Speech(private val app:Folio){
     val catalog=MutableStateFlow(Catalog())
     private val sessionId=runCatching { app.getSystemService(android.media.AudioManager::class.java).generateAudioSessionId() }.getOrDefault(0)
-    val effect=runCatching {
-        require(sessionId>0)
-        android.media.audiofx.Equalizer(0,sessionId).also { check(it.hasControl() && it.numberOfBands>0) }
-    }.getOrNull()
+    private val equalizer=lazy {
+        runCatching {
+            require(sessionId>0)
+            val effect=android.media.audiofx.Equalizer(0,sessionId)
+            try {
+                check(effect.hasControl() && effect.numberOfBands>0)
+                effect
+            } catch(e:Exception) {effect.release(); throw e}
+        }.getOrNull()
+    }
+    val effect get()=equalizer.value
     // All potentially blocking engine commands share one serial background lane.
     // State and pending utterance IDs are still owned by the main dispatcher.
     private val commands=Dispatchers.IO.limitedParallelism(1)
@@ -200,7 +207,7 @@ class Speech(private val app:Folio){
     }
     fun release(){
         shutdown()
-        app.scope.launch(commands){runCatching {effect?.release()}}
+        if(equalizer.isInitialized()) app.scope.launch(commands){runCatching {effect?.release()}}
     }
     fun shutdown(){
         generation++
