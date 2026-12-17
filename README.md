@@ -2,7 +2,7 @@
 
 Native Kotlin and Jetpack Compose ebook reader for Android 10 and later. Folio Voice uses installed Android speech engines and includes no cloud speech API, account or subscription. Branding, cover illustrations and the sample story are original.
 
-Version 1.0.1 fixes EPUB cover crashes, adds selective folder import and explicit per-book reading controls, and improves installed-voice selection. See [the fix report](FIXES_1.0.1.md).
+Version 1.0.4 brings the full-page reading redesign, floating translucent playback button, five reading tabs and saved chapter progress to Android. Earlier import, voice and performance fixes are retained.
 
 [Try the interactive HTML preview](https://Shefin-z.github.io/Folio-Voice/) · [Download the phone APK](https://github.com/Shefin-z/Folio-Voice/releases/latest/download/folio-voice-phone-debug.apk) · [All release downloads](https://github.com/Shefin-z/Folio-Voice/releases)
 

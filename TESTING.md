@@ -2,6 +2,14 @@
 
 Validation uses Windows with JDK 21 and Android SDK 36, plus GitHub-hosted Linux runners. Gradle is pinned to 8.11.1. Physical OPPO/ColorOS checks have not been performed.
 
+## Version 1.0.4 validation
+
+The final local build passed all 32 tests, with the private 22-book EPUB corpus enabled. Android lint reported zero errors and 20 warnings. The revised Compose UI tests cover individual book selection, tapping an inline sentence, active-chapter highlighting, chapter progress and horizontal reading-page navigation. A database upgrade test opens the previous schema and checks reading positions, bookmarks, excluded chapters and migrated progress. The backup test restores chapter progress after reconnecting the original file.
+
+Native reader, playing-state, cover, contents, library, narration and sleep screens were rendered and inspected at a 390 dp width. The [hosted Android emulator run](https://github.com/Shefin-z/Folio-Voice/actions/runs/49980478673) passed the redesigned library, real content-provider imports, floating playback controls, offline eSpeak playback, pause/resume, Contents and Cover navigation. The release retains the previous development certificate. The installed engine and physical Find X behavior still require device-specific validation.
+
+The [interactive redesign](https://shefin-z.github.io/Folio-Voice/) passed 17 browser interaction tests, including the translucent playing button and independent chapter progress.
+
 ## Version 1.0.1 regression coverage
 
 The final local run passed 28 tests with zero failures, errors or skips, including the 22-book corpus test. Phone and watch debug builds and the instrumentation-test APK assembled successfully. Android lint reported zero errors and 20 warnings. The HTML preview passed all 14 Playwright checks without uncaught browser errors.
