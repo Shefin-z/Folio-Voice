@@ -2,6 +2,12 @@
 
 Validation uses Windows with JDK 21 and Android SDK 36, plus GitHub-hosted Linux runners. Gradle is pinned to 8.11.1. Physical OPPO/ColorOS checks have not been performed.
 
+## Version 1.0.5 validation
+
+The final local build passed all 34 tests, including the 22-book private EPUB corpus. Android lint reported zero errors. A controlled speech-engine test deliberately blocks synthesis and stop calls while the reader pauses and navigates. The pause request returned in under 1 ms in that simulated test, and navigation remained responsive while the stop command was blocked. Ordered progress saves also passed a regression check using rapid position changes across chapters.
+
+The [final hosted Android checks](https://github.com/Shefin-z/Folio-Voice/actions/runs/49989282569) passed. The [hosted emulator](https://github.com/Shefin-z/Folio-Voice/actions/runs/49989282642) passed EPUB import, actual offline eSpeak playback, pause/resume, chapter navigation and rapid seeks. These tests establish the app behavior on the tested Android environment. The response time of the Find X speech engine and ColorOS on physical hardware remains unmeasured.
+
 ## Version 1.0.4 validation
 
 The final local build passed all 32 tests, with the private 22-book EPUB corpus enabled. Android lint reported zero errors and 20 warnings. The revised Compose UI tests cover individual book selection, tapping an inline sentence, active-chapter highlighting, chapter progress and horizontal reading-page navigation. A database upgrade test opens the previous schema and checks reading positions, bookmarks, excluded chapters and migrated progress. The backup test restores chapter progress after reconnecting the original file.
