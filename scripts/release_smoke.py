@@ -73,9 +73,20 @@ if __name__ == "__main__":
         assert second > first, (first, second)
         print("Minified playback advanced", first, second)
         Path("device-reports/release-meminfo.txt").write_text(shell("dumpsys", "meminfo", "dev.folio.voice"))
+        def capture(stage):
+            for name in ["media_session", "power"]:
+                Path(f"device-reports/{stage}-{name}.txt").write_text(shell("dumpsys", name))
+        capture("playing")
         shell("input", "keyevent", "KEYCODE_MEDIA_STOP")
         time.sleep(3)
-        assert "folio:narration" not in shell("dumpsys", "power").split("Wake Locks:")[-1]
+        capture("stopped")
+        def held(stage):
+            dump = Path(f"device-reports/{stage}-power.txt").read_text()
+            return any("PARTIAL_WAKE_LOCK" in line and "folio:narration" in line for line in dump.splitlines())
+        assert held("playing") and not held("stopped")
+        services = shell("dumpsys", "activity", "services", "dev.folio.voice")
+        Path("device-reports/stopped-services.txt").write_text(services)
+        assert not any("ServiceRecord{" in line and ".Playback" in line for line in services.splitlines())
     finally:
         shell("input", "keyevent", "KEYCODE_WAKEUP")
         shell("wm", "dismiss-keyguard")

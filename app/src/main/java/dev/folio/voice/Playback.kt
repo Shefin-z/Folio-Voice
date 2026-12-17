@@ -28,6 +28,7 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
     private var hasNotice=false
     private var dismissal:Job?=null
     private var awake:Job?=null
+    private var routing:Job?=null
     private val focus by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(speechAudio).setWillPauseWhenDucked(true)
@@ -115,6 +116,7 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
                             delay(3300000L)
                         }
                     }
+                    routeMediaButtons()
                     player.begin()
                 } else { player.pause(); player.fail("Audio focus unavailable") }
             }
@@ -125,6 +127,31 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
             "stop" -> player.stop()
         }
         return START_NOT_STICKY
+    }
+    // Android selects the target for headset keys using the app that played
+    // audio. Android TTS normally renders in a different process. Prime our
+    // own speech route once at playback start, never between sentences.
+    private fun routeMediaButtons(){
+        routing?.cancel()
+        routing=scope.launch(Dispatchers.IO) {
+            val samples=ShortArray(800) // 50 ms, silent, finite
+            val track=try {
+                AudioTrack.Builder().setAudioAttributes(speechAudio)
+                    .setAudioFormat(AudioFormat.Builder().setSampleRate(16000)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setBufferSizeInBytes(samples.size*2).setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+            } catch(_:RuntimeException){return@launch}
+            try {
+                if(track.write(samples,0,samples.size)==samples.size && isActive){
+                    track.play()
+                    delay(150)
+                }
+            } catch(_:IllegalStateException){
+                // A device without this PCM format can still use notification controls.
+            } finally {track.release()}
+        }
     }
     fun isForegroundPlayback()=foreground
     internal fun holdsPlaybackLock()=wake.isHeld
@@ -173,6 +200,7 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0,1,2)).build()
     }
     fun paused(){
+        routing?.cancel()
         awake?.cancel()
         if(wake.isHeld) wake.release()
         // Keep the existing foreground session through a call. A new service
