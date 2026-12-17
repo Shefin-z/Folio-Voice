@@ -43,7 +43,7 @@ def position():
     start = dump.find("dev.folio.voice/Folio")
     if start < 0:
         start = dump.find("package=dev.folio.voice")
-    match = re.search(r"state=PlaybackState \{state=3, position=([0-9]+)", dump[start:])
+    match = re.search(r"state=PlaybackState \{state=(?:PLAYING\(3\)|3), position=([0-9]+)", dump[start:])
     if not match:
         raise AssertionError(dump)
     return int(match.group(1))
@@ -55,6 +55,8 @@ if __name__ == "__main__":
     Path("device-reports").mkdir(exist_ok=True)
     print(adb("install", "-r", "app/build/outputs/apk/release/app-release.apk"))
     print(adb("install", "-r", "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"))
+    if int(shell("getprop", "ro.build.version.sdk").strip()) >= 33:
+        shell("pm", "grant", "dev.folio.voice", "android.permission.POST_NOTIFICATIONS")
     view("Mixed-release", "application/pdf")
     find("Printed river page 1", 100)
     print("Minified PDF opened")
@@ -82,7 +84,8 @@ if __name__ == "__main__":
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
                 dump = shell("dumpsys", "media_session")
-                if f"state=PlaybackState {{state={code}," in dump and "dev.folio.voice/Folio" in dump:
+                name = {2: "PAUSED", 3: "PLAYING"}[code]
+                if "dev.folio.voice/Folio" in dump and any(f"state=PlaybackState {{state={state}," in dump for state in (code, f"{name}({code})")):
                     return
                 time.sleep(.4)
             raise AssertionError(dump)

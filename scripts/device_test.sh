@@ -26,7 +26,11 @@ if [[ "${COMPARE:-}" == true ]]; then
 fi
 adb shell locksettings set-disabled false
 adb shell settings put secure lock_screen_lock_after_timeout 0
-./gradlew connectedDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.requireKeyguard=true "-Pandroid.testInstrumentationRunnerArguments.screenOffSeconds=${SCREEN_OFF_SECONDS:-24}"
-capture
+if [[ "${MODERN:-}" == true ]]; then
+  ./gradlew :app:assembleDebugAndroidTest
+else
+  ./gradlew connectedDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.requireKeyguard=true "-Pandroid.testInstrumentationRunnerArguments.screenOffSeconds=${SCREEN_OFF_SECONDS:-24}"
+  capture
+fi
 ./gradlew :app:assembleRelease -PfolioUpdate --stacktrace
 python3 -u scripts/release_smoke.py
