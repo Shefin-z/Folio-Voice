@@ -23,6 +23,14 @@ def find(label, timeout=50):
         if "dumped" not in result:
             continue
         root = ET.fromstring(shell("cat", "/sdcard/folio-ui.xml"))
+        # Fresh emulator profiles show Android's own one-time immersive hint.
+        if any(n.get("text") == "Viewing full screen" for n in root.iter("node")):
+            for node in root.iter("node"):
+                if node.get("text", "").casefold() == "got it":
+                    x, y, right, bottom = map(int, re.findall(r"[0-9]+", node.get("bounds")))
+                    shell("input", "tap", str((x + right) // 2), str((y + bottom) // 2))
+                    break
+            continue
         labels = []
         for node in root.iter("node"):
             attrs = node.attrib
