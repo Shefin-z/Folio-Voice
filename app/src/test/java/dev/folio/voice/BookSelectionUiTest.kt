@@ -39,6 +39,27 @@ class BookSelectionUiTest {
         paragraph.performSemanticsAction(SemanticsActions.GetTextLayoutResult){it(textLayouts)}
         val tap=textLayouts.single().getBoundingBox("First document. ".length+2).center
         paragraph.performTouchInput {click(tap)}
+        ui.onNodeWithText("Read from here").assertIsDisplayed()
+        ui.onNodeWithText("Ask AI").assertDoesNotExist()
+        assertEquals(0,a.app.player.state.value.pos)
+        ui.onNodeWithText("Copy").performClick()
+        val clip=a.getSystemService(android.content.ClipboardManager::class.java)
+        ui.runOnIdle {assertEquals("Another line.",clip.primaryClip!!.getItemAt(0).text.toString())}
+        paragraph.performTouchInput {longClick(tap)}
+        ui.onNodeWithText("Pronunciation").assertExists()
+        ui.onNodeWithText("Bookmark").assertExists()
+        ui.onNodeWithText("Full screen").performClick()
+        ui.onNodeWithContentDescription("Library").assertDoesNotExist()
+        ui.onNodeWithText("Contents").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Play").assertExists()
+        paragraph.performTouchInput {click(tap)}
+        ui.onNodeWithText("Exit full screen").performClick()
+        ui.onNodeWithContentDescription("More").performClick()
+        ui.onNodeWithText("Full screen").performClick()
+        ui.runOnIdle {assertTrue(a.fullScreen);a.onBackPressedDispatcher.onBackPressed()}
+        ui.onNodeWithContentDescription("Library").assertExists()
+        paragraph.performTouchInput {click(tap)}
+        ui.onNodeWithText("Read from here").performClick()
         ui.waitUntil(10000){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10));a.app.player.state.value.pos==1}
         ui.onNodeWithContentDescription("Library").performClick()
         ui.onNodeWithContentDescription("Read Second manual book").performScrollTo().performClick()

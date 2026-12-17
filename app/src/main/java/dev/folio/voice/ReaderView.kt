@@ -23,6 +23,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
@@ -48,7 +53,11 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import android.media.MediaPlayer
 import androidx.core.content.ContextCompat
 
-private class ParagraphLayout {var result:TextLayoutResult?=null}
+private class ParagraphLayout {
+    var result:TextLayoutResult?=null
+    var coordinates:LayoutCoordinates?=null
+}
+private data class SentenceChoice(val pos:Int,val text:String,val word:String,val point:IntOffset)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun MainActivity.ReaderView(){
@@ -71,7 +80,8 @@ private class ParagraphLayout {var result:TextLayoutResult?=null}
         return
     }
     var mark by remember {mutableStateOf<Int?>(null)}
-    var selected by remember {mutableStateOf<Int?>(null)}
+    var selected by remember(book.id,chapter.start){mutableStateOf<SentenceChoice?>(null)}
+    var pronunciation by remember(book.id){mutableStateOf<String?>(null)}
     val sepia=p.on("sepia")
     val bg=if(sepia) Color(0xfff4e7d0) else colors.surface
     val ink=if(sepia) Color(0xff3e3127) else colors.onSurface
@@ -80,7 +90,7 @@ private class ParagraphLayout {var result:TextLayoutResult?=null}
     val canPrevious=remember(r.chapters,chapter.start){r.chapters.any {!it.excluded && it.start<chapter.start}}
     val canNext=remember(r.chapters,chapter.start){r.chapters.any {!it.excluded && it.start>chapter.start}}
     Column(Modifier.fillMaxSize().background(bg)){
-        Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+        if(!fullScreen) Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
             IconButton({n.chapter(-1)},enabled=canPrevious,modifier=Modifier.size(34.dp)){
                 Icon(icons.FirstPage,"Previous chapter",Modifier.size(19.dp))
             }
@@ -90,7 +100,7 @@ private class ParagraphLayout {var result:TextLayoutResult?=null}
                 Icon(icons.LastPage,"Next chapter",Modifier.size(19.dp))
             }
         }
-        HorizontalDivider(color=colors.surfaceVariant)
+        if(!fullScreen) HorizontalDivider(color=colors.surfaceVariant)
         if(r.waiting) TextButton(n::proceed,Modifier.fillMaxWidth()){Text("Your turn · Continue")}
         Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.TopCenter){
             if(originalPdf && chapter.page>=0){
@@ -114,7 +124,7 @@ private class ParagraphLayout {var result:TextLayoutResult?=null}
                 val paragraphCount=if(titleLine) 1+(r.lines.size-1+2)/3 else (r.lines.size+2)/3
                 val group=if(titleLine && r.index>0) 1+(r.index-1)/3 else if(titleLine) 0 else r.index/3
                 val list=rememberLazyListState((group+1).coerceAtMost(paragraphCount))
-                val follow=p.on("scroll",true)
+                val follow=p.on("scroll",true) && selected==null
                 val font=p.num("font",17)
                 val fontFamily=if(p.on("sans",true)) FontFamily.SansSerif else FontFamily.Serif
                 val spacing=p.num("line",145)
@@ -138,20 +148,41 @@ private class ParagraphLayout {var result:TextLayoutResult?=null}
                             r.lines.subList(offset,minOf(r.lines.size,offset+if(heading) 1 else 3))
                         }
                         val start=chapter.start+offset
-                        val active=(r.pos-start).takeIf {it in lines.indices} ?: -1
-                        ReadingParagraph(lines,start,active,highlight,ink,p.on("highlight",true),
+                        val active=((selected?.pos ?: r.pos)-start).takeIf {it in lines.indices} ?: -1
+                        ReadingParagraph(lines,start,active,highlight,ink,selected!=null || p.on("highlight",true),
                             follow,if(heading) 20 else font,fontFamily,spacing,if(heading) 18 else paragraphGap,heading,
-                            onSelect={n.seek(it)},onLongPress={selected=it})
+                            onSelect={n.seek(it)},onMenu={selected=it})
                     }
                     if(canNext) item {TextButton({n.chapter(1)}){Text("Next chapter →")}}
                 }
             }
         }
     }
-    selected?.let {pos ->
-        AlertDialog({selected=null},title={Text("Reading position")},
-            confirmButton={TextButton({selected=null;n.seek(pos,true)}){Text("Read from here")}},
-            dismissButton={TextButton({mark=pos;selected=null}){Text("Bookmark")}})
+    selected?.let {choice ->
+        SentenceMenu(choice.point,fullScreen,{selected=null},
+            read={n.seek(choice.pos,true)}, bookmark={mark=choice.pos},
+            pronounce={pronunciation=choice.word},
+            copy={
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Sentence",choice.text))
+                if(Build.VERSION.SDK_INT<33) message("Sentence copied")
+            },toggle={fullScreen=!fullScreen})
+    }
+    pronunciation?.let {word ->
+        var pattern by rememberSaveable {mutableStateOf(word)}
+        var replacement by rememberSaveable {mutableStateOf("")}
+        AlertDialog(onDismissRequest={pronunciation=null},title={Text("Pronunciation")},
+            text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                OutlinedTextField(pattern,{pattern=it},label={Text("Word or phrase")})
+                OutlinedTextField(replacement,{replacement=it},label={Text("Speak instead")})
+                Hint("Applies to all books. Edit or remove it in Pronunciation.")
+            }},
+            confirmButton={TextButton({
+                val rule=Rule(pattern=pattern.trim(),replacement=replacement.trim())
+                task {app.dao.save(rule);message("Pronunciation saved")}
+                pronunciation=null
+            },enabled=pattern.isNotBlank() && replacement.isNotBlank()){Text("Save rule")}},
+            dismissButton={TextButton({pronunciation=null}){Text("Cancel")}})
     }
     mark?.let {pos ->
         InputDialog("New bookmark","Sentence ${pos+1}","Save",{mark=null}){
@@ -163,7 +194,7 @@ private class ParagraphLayout {var result:TextLayoutResult?=null}
 @OptIn(ExperimentalFoundationApi::class)
 @Composable private fun ReadingParagraph(
     lines:List<String>,start:Int,selected:Int,highlight:Color,ink:Color,showHighlight:Boolean,
-    follow:Boolean,font:Int,family:FontFamily,spacing:Int,gap:Int,heading:Boolean,onSelect:(Int)->Unit,onLongPress:(Int)->Unit
+    follow:Boolean,font:Int,family:FontFamily,spacing:Int,gap:Int,heading:Boolean,onSelect:(Int)->Unit,onMenu:(SentenceChoice)->Unit
 ){
     val displayed=remember(lines){lines.map {it.ifBlank {"No text detected on this page. Open the original PDF from the menu."}}}
     val starts=remember(displayed){
@@ -184,7 +215,7 @@ private class ParagraphLayout {var result:TextLayoutResult?=null}
     val relocation=remember {BringIntoViewRequester()}
     val haptic=LocalHapticFeedback.current
     val select by rememberUpdatedState(onSelect)
-    val longPress by rememberUpdatedState(onLongPress)
+    val openMenu by rememberUpdatedState(onMenu)
     LaunchedEffect(selected,follow,measured,font,spacing){
         val result=layout.result
         if(follow && selected in displayed.indices && result!=null){
@@ -196,16 +227,23 @@ private class ParagraphLayout {var result:TextLayoutResult?=null}
     }
     Text(text,
         Modifier.fillMaxWidth().padding(bottom=gap.dp).bringIntoViewRequester(relocation)
+            .onGloballyPositioned {layout.coordinates=it}
             .pointerInput(start,displayed){
-                fun sentenceAt(tap:androidx.compose.ui.geometry.Offset):Int? {
-                    val result=layout.result ?: return null
+                fun choose(tap:androidx.compose.ui.geometry.Offset){
+                    val result=layout.result ?: return
                     val offset=result.getOffsetForPosition(tap)
-                    return start+starts.indexOfLast {it<=offset}.coerceAtLeast(0)
+                    val i=starts.indexOfLast {it<=offset}.coerceAtLeast(0)
+                    val sentence=lines[i]
+                    if(sentence.isBlank())return
+                    val point=layout.coordinates?.takeIf {it.isAttached}?.localToWindow(tap) ?: return
+                    val word=Regex("""[\p{L}\p{M}\p{N}]+(?:['\u2019-][\p{L}\p{M}\p{N}]+)*""")
+                        .findAll(sentence).firstOrNull {offset-starts[i] in it.range}?.value ?: sentence
+                    openMenu(SentenceChoice(start+i,sentence,word,IntOffset(point.x.toInt(),point.y.toInt())))
                 }
-                detectTapGestures(
-                    onTap={tap -> sentenceAt(tap)?.let(select)},
-                    onLongPress={tap -> sentenceAt(tap)?.let {haptic.performHapticFeedback(HapticFeedbackType.LongPress);longPress(it)}}
-                )
+                detectTapGestures(onTap=::choose,onLongPress={tap ->
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    choose(tap)
+                })
             }
             .semantics {
                 customActions=displayed.indices.map {i ->
@@ -307,4 +345,41 @@ private class ParagraphLayout {var result:TextLayoutResult?=null}
         }
     }
     editing?.let { m -> InputDialog("Bookmark note",m.note,"Save",{editing=null}){task {app.dao.save(m.copy(note=it))};editing=null} }
+}
+
+
+@Composable private fun SentenceMenu(
+    point:IntOffset,fullScreen:Boolean,dismiss:()->Unit,read:()->Unit,bookmark:()->Unit,
+    pronounce:()->Unit,copy:()->Unit,toggle:()->Unit
+){
+    val gap=with(androidx.compose.ui.platform.LocalDensity.current){14.dp.roundToPx()}
+    val position=remember(point,gap){object:PopupPositionProvider{
+        override fun calculatePosition(anchorBounds:IntRect,windowSize:IntSize,layoutDirection:LayoutDirection,popupContentSize:IntSize):IntOffset{
+            val maxX=windowSize.width-popupContentSize.width-gap
+            val maxY=windowSize.height-popupContentSize.height-gap
+            val y=if(point.y+gap<=maxY) point.y+gap else point.y-gap-popupContentSize.height
+            return IntOffset((point.x-gap).coerceIn(gap,maxX.coerceAtLeast(gap)),y.coerceIn(gap,maxY.coerceAtLeast(gap)))
+        }
+    }}
+    Popup(position,onDismissRequest=dismiss,properties=PopupProperties(focusable=true)){
+        Surface(Modifier.width(208.dp),shape=RoundedCornerShape(14.dp),color=Color(0xff242426),
+            contentColor=Color(0xfff0eff1),border=BorderStroke(1.dp,Color(0xff5c5c61)),shadowElevation=9.dp){
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=5.dp)){
+                @Composable fun item(icon:ImageVector,label:String,action:()->Unit){
+                    Row(Modifier.fillMaxWidth().clickable {dismiss();action()}.heightIn(min=48.dp)
+                        .padding(horizontal=14.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(12.dp)){
+                        Icon(icon,null,Modifier.size(22.dp),tint=if(icon==icons.PlayArrow) Color(0xffff514a) else Color(0xffdedde0))
+                        Text(label,fontSize=15.sp,lineHeight=20.sp)
+                    }
+                }
+                item(icons.PlayArrow,"Read from here",read)
+                item(icons.BookmarkBorder,"Bookmark",bookmark)
+                item(icons.RecordVoiceOver,"Pronunciation",pronounce)
+                item(icons.ContentCopy,"Copy",copy)
+                item(if(fullScreen) icons.FullscreenExit else icons.Fullscreen,
+                    if(fullScreen) "Exit full screen" else "Full screen",toggle)
+            }
+        }
+    }
 }

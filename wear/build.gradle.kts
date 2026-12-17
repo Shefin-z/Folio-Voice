@@ -11,8 +11,8 @@ android {
         applicationId = "dev.folio.voice"
         minSdk = 29
         targetSdk = 36
-        versionCode = 13
-        versionName = "1.0.6"
+        versionCode = 15
+        versionName = "1.0.7"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {

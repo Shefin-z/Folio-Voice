@@ -58,6 +58,33 @@ class DeviceReaderTest {
             assertNotNull(back);back.click()
         }
     }
+    @Test fun sentenceActionsSaveBookmarkAndPronunciation(){
+        val id=importBook(fixture("A"))
+        startLibrary()
+        scenario!!.onActivity {it.open(id)}
+        fun tap(text:String){
+            val node=device.wait(Until.findObject(By.text(text)),12000)
+            assertNotNull("Missing $text",node)
+            node.click()
+        }
+        tap("Generated chapter")
+        tap("Bookmark")
+        tap("Save")
+        waitFor("Bookmark was not saved"){runBlocking(Dispatchers.IO){app.dao.marks().first().any {it.book==id && it.pos==0}}}
+        tap("Generated chapter")
+        tap("Pronunciation")
+        device.wait(Until.hasObject(By.text("Save rule")),10000)
+        val fields=device.findObjects(By.clazz("android.widget.EditText"))
+        assertEquals(2,fields.size)
+        assertTrue(fields[0].text.isNotBlank())
+        fields[0].text="Generated"
+        fields[1].text="Spoken"
+        tap("Save rule")
+        waitFor("Rule was not saved"){app.player.rules.value.any {it.pattern=="Generated" && it.replacement=="Spoken"}}
+        runBlocking(Dispatchers.IO){
+            app.dao.delete(app.player.rules.value.first {it.pattern=="Generated" && it.replacement=="Spoken"})
+        }
+    }
     @Test fun videoAudioPausesEvenWithoutFocusAndDoesNotRestartTheBook(){
         val id=importBook(fixture("Long"))
         startLibrary()

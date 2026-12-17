@@ -56,9 +56,11 @@ class MainActivity:ComponentActivity(){
     var importChoices by mutableStateOf<List<Pair<Uri,String>>>(emptyList())
     var importError by mutableStateOf<String?>(null)
     var importing by mutableStateOf(false)
+    var fullScreen by mutableStateOf(false)
     var originalPdf by mutableStateOf(false)
     fun nav(to:Page){
         if(screen==to) return
+        fullScreen=false
         if(to==Page.Library) stack.clear()
         else if(to==Page.Reader || (to in readingPages && app.player.state.value.book!=null)){
             stack.clear()
@@ -130,12 +132,14 @@ class MainActivity:ComponentActivity(){
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if(savedInstanceState==null) handle(intent) else {
+            fullScreen=savedInstanceState.getBoolean("fullScreen")
             screen=Page.valueOf(savedInstanceState.getString("screen","Library"))
             savedInstanceState.getStringArrayList("stack")?.forEach { stack.add(Page.valueOf(it)) }
         }
         setContent { Home() }
     }
     override fun onSaveInstanceState(outState:Bundle){
+        outState.putBoolean("fullScreen",fullScreen)
         outState.putString("screen",screen.name)
         outState.putStringArrayList("stack",ArrayList(stack.map { it.name }))
         super.onSaveInstanceState(outState)
@@ -198,11 +202,22 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
         }
         val inReader=r.book!=null && screen in readingPages
         val folder=rememberLauncherForActivityResult(OpenDocumentTree()){it?.let(::scanFolder)}
-        BackHandler(screen!=Page.Library){back()}
+        val immersive=inReader && screen==Page.Reader && fullScreen
+        DisposableEffect(immersive){
+            val bars=androidx.core.view.WindowCompat.getInsetsController(window,window.decorView)
+            val types=androidx.core.view.WindowInsetsCompat.Type.systemBars()
+            val previous=bars.systemBarsBehavior
+            if(immersive){
+                bars.systemBarsBehavior=androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                bars.hide(types)
+            }
+            onDispose {if(immersive){bars.show(types);bars.systemBarsBehavior=previous}}
+        }
+        BackHandler(screen!=Page.Library){if(fullScreen) fullScreen=false else back()}
         Surface(Modifier.fillMaxSize()){
             Column(Modifier.safeDrawingPadding().imePadding()){
                 when {
-                    inReader -> {ReadingToolbar();ReadingTabs()}
+                    inReader && !immersive -> {ReadingToolbar();ReadingTabs()}
                     screen!=Page.Reader -> Row(
                         Modifier.fillMaxWidth().height(54.dp).background(colors.primaryContainer).padding(horizontal=8.dp),
                         verticalAlignment=Alignment.CenterVertically
@@ -228,7 +243,7 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
                     Text(r.error,Modifier.weight(1f),color=colors.onErrorContainer)
                     Action(icons.Close,"Dismiss"){app.player.fail(null)}
                 }
-                val swipe=if(inReader && !(screen==Page.Reader && originalPdf)) Modifier.pointerInput(screen){
+                val swipe=if(inReader && !immersive && !(screen==Page.Reader && originalPdf)) Modifier.pointerInput(screen){
                     var distance=0f
                     detectHorizontalDragGestures(
                         onDragStart={distance=0f},
@@ -319,6 +334,8 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
         Box{
             tool(icons.MoreVert,"More"){menu=true}
             DropdownMenu(menu,{menu=false}){
+                if(screen==Page.Reader) DropdownMenuItem({Text("Full screen")},{menu=false;fullScreen=true},
+                    leadingIcon={Icon(icons.Fullscreen,null)})
                 DropdownMenuItem({Text("Previous sentence")},{menu=false;n.step(-1)})
                 DropdownMenuItem({Text("Next sentence")},{menu=false;n.step(1)})
                 DropdownMenuItem({Text("Rewind 30 seconds")},{menu=false;n.skip(-1)})
