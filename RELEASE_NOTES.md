@@ -1,12 +1,10 @@
-## Folio Voice 1.0.6
+## Folio Voice 1.0.7
 
-**For the OPPO Find X9, download `folio-voice-phone-arm64.apk` and choose Update.** Use `folio-voice-phone-universal.apk` if you need another Android processor. Install only one phone APK. Both are signed with the original development certificate to support in-place upgrades.
+For the OPPO Find X9, download **folio-voice-phone-arm64.apk** and choose **Update**. The universal phone package supports other processor architectures.
 
-- Keep listening while switching apps, returning to the same book or turning off the display.
-- Pause for calls and resume after a temporary interruption when Android returns audio focus and call mode clears. A manual pause cancels automatic resume.
-- Pause for competing video audio. Tap Play to continue after a detected video. Opening a silent app does not pause narration. Media that Android does not report may be missed.
-- Release the playback wake lock while paused. Stop and book completion also close the speech session and clear prefetched text.
-- Import PDF pages sequentially and reuse offline OCR only for pages without extractable text.
-- Download a smaller, non-debuggable APK with code and resource shrinking. The reader design, library schema and offline voices are unchanged.
+- Tap or hold a sentence to highlight it and open a compact menu.
+- **Read from here** starts narration from that sentence. **Bookmark** saves the selected position. **Copy** puts only that sentence on your clipboard.
+- **Pronunciation** opens an editable rule for the word you touched. Saved rules apply across books.
+- **Full screen** hides the toolbars and system bars while keeping the floating playback control. Tap a sentence again to choose **Exit full screen**, or use Android Back.
 
-See [validation and remaining device checks](https://github.com/Shefin-z/Folio-Voice/blob/v1.0.6/TESTING.md).
+The app uses the same signing certificate and library schema as version 1.0.6.

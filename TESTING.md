@@ -2,6 +2,12 @@
 
 Validation uses Windows with JDK 21 and Android SDK 36, plus GitHub-hosted Linux runners. Gradle is pinned to 8.11.1. Physical OPPO/ColorOS checks have not been performed.
 
+## Version 1.0.7 validation
+
+All 37 local tests passed with the private EPUB corpus enabled. Debug lint reported 0 errors and 8 warnings. The phone APK version code is 14. Both phone variants and the optional watch build retain the previous signing certificate.
+
+Reader UI checks cover tapping a sentence without seeking, copying the second sentence in a paragraph, holding to open the menu, toggling full screen from the popup and toolbar, Android Back, and starting narration at the selected position. The seven instrumented Android 10 checks include saving a bookmark and a pronunciation rule through the popup. Android can show a one-time system tip when full screen is first used.
+
 ## Version 1.0.6 validation
 
 The phone update moves from the 1.0.5 debug APK to an R8-optimized, non-debuggable release variant. The original development signing identity is deliberately retained for existing installations. The application ID is unchanged, the phone version code advances from 10 to 12, and the Room database remains at schema 2. The watch variant advances to code 13.

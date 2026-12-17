@@ -2,7 +2,7 @@
 
 Native Kotlin and Jetpack Compose ebook reader for Android 10 and later. Folio Voice uses installed Android speech engines and includes no cloud speech API, account or subscription. Branding, cover illustrations and the sample story are original.
 
-Version 1.0.6 keeps narration available across app switches and temporary audio interruptions. It streams PDF pages during import and ships smaller Android packages. Calls pause speech. A temporary interruption can resume when both call mode and audio focus clear. Detected video playback pauses the book until you press Play. On a Find X9, choose the ARM64 APK and install it as an update to preserve the library.
+Version 1.0.7 adds a sentence menu and full-screen reading. On a Find X9, choose the ARM64 APK and install it as an update to preserve the library.
 
 [Try the interactive HTML preview](https://Shefin-z.github.io/Folio-Voice/) · [Download for Find X9 and ARM64](https://github.com/Shefin-z/Folio-Voice/releases/latest/download/folio-voice-phone-arm64.apk) | [Universal phone APK](https://github.com/Shefin-z/Folio-Voice/releases/latest/download/folio-voice-phone-universal.apk) · [All release downloads](https://github.com/Shefin-z/Folio-Voice/releases)
 
@@ -36,7 +36,11 @@ Installation changes a device. Connect a trusted Android device and obtain the o
 
 Add a book using the file picker, scan a chosen folder, paste text, or share a document from another app. The sample story can be added from the empty library. Imports are hashed to deduplicate identical files. Extracted chapters and PDF originals are saved privately so narration survives revoked source access.
 
-Choose Narration to select an engine, language and local voice. Install voice data through the engine's Android screen if needed, then reload voices. Speed, pitch and pauses are saved by language. Tap a sentence to move there, or hold it to narrate from that point or bookmark it. Contents checkboxes select chapters for continuous narration. Pausing resumes from the start of the current sentence.
+Choose Narration to select an engine, language and local voice. Install voice data through the engine's Android screen if needed, then reload voices. Speed, pitch and pauses are saved by language. Tap or hold a sentence to open its menu. Choose **Read from here** to begin speaking at that sentence. **Bookmark** saves a note at the selected position, **Copy** copies the sentence, and **Pronunciation** lets you change how a word or phrase is spoken across books. Opening the menu alone does not seek.
+
+Choose **Full screen** from the sentence menu or the reader's three-dot menu. To exit, tap a sentence and choose **Exit full screen**, or use Android Back. For original PDF images use the three-dot menu and Back. Sentence actions are available in reflowed text.
+
+Contents checkboxes select chapters for continuous narration. Pausing resumes from the start of the current sentence.
 
 ## Implementation
 
