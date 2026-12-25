@@ -79,20 +79,6 @@ class PlaybackTest {
         assertTrue(callMode(android.media.AudioManager.MODE_IN_COMMUNICATION))
         assertFalse(callMode(android.media.AudioManager.MODE_NORMAL))
     }
-    @Test fun speechAndPageSoundsAreNotVideos(){
-        fun media(type:Int)=android.media.AudioAttributes.Builder()
-            .setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(type).build()
-        val movie=media(android.media.AudioAttributes.CONTENT_TYPE_MOVIE)
-        val music=media(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
-        val effect=android.media.AudioAttributes.Builder()
-            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-        assertTrue(competingMedia(listOf(movie)))
-        assertTrue(competingMedia(listOf(speechAudio,music)))
-        assertFalse(competingMedia(listOf(speechAudio,effect)))
-        assertFalse(competingMedia(listOf(speechAudio)))
-        assertFalse(competingMedia(listOf(music)))
-    }
     @Test fun speechAndLearnMode(){
         val app=RuntimeEnvironment.getApplication() as Folio
         val id=runBlocking(Dispatchers.IO){

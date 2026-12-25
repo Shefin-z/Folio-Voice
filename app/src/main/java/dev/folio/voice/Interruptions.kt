@@ -1,11 +1,7 @@
 package dev.folio.voice
 
-import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.AudioPlaybackConfiguration
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import java.util.concurrent.Executor
 
 // A call can change audio mode and take focus in either order. Wait for both
@@ -34,41 +30,19 @@ internal fun callMode(mode:Int):Boolean {
         mode==AudioManager.MODE_IN_COMMUNICATION
 }
 
-// Android provides anonymized attributes here. No app list or call data is needed.
-internal fun competingMedia(tracks:List<AudioAttributes>):Boolean {
-    val speech=tracks.any { it.usage==AudioAttributes.USAGE_MEDIA && it.contentType==AudioAttributes.CONTENT_TYPE_SPEECH }
-    return tracks.any {
-        it.usage==AudioAttributes.USAGE_MEDIA && when(it.contentType){
-            AudioAttributes.CONTENT_TYPE_MOVIE -> true
-            // Some TTS engines omit the speech tag. A lone unlabelled track
-            // could be our book, so only act on these when both are playing.
-            AudioAttributes.CONTENT_TYPE_MUSIC, AudioAttributes.CONTENT_TYPE_UNKNOWN -> speech
-            else -> false
-        }
-    }
-}
-
 internal class InterruptionMonitor(
     private val audio:AudioManager,
     private val executor:Executor,
-    private val onCall:(Boolean)->Unit,
-    private val onMedia:()->Unit
+    private val onCall:(Boolean)->Unit
 ){
     private var unlisten:(()->Unit)?=null
-    private var playback:AudioManager.AudioPlaybackCallback?=null
+    private var active=false
     fun start(){
-        if(playback!=null)return
-        val callback=object:AudioManager.AudioPlaybackCallback(){
-            override fun onPlaybackConfigChanged(configs:List<AudioPlaybackConfiguration>){
-                if(playback!==this)return
-                if(competingMedia(configs.map {it.audioAttributes})) onMedia()
-            }
-        }
-        playback=callback
-        runCatching {audio.registerAudioPlaybackCallback(callback,Handler(Looper.getMainLooper()))}
+        if(active)return
+        active=true
         if(Build.VERSION.SDK_INT>=31){
             val listener=AudioManager.OnModeChangedListener {mode->
-                if(playback===callback)onCall(callMode(mode))
+                if(active)onCall(callMode(mode))
             }
             runCatching {
                 audio.addOnModeChangedListener(executor,listener)
@@ -77,9 +51,8 @@ internal class InterruptionMonitor(
         }
     }
     fun stop(){
-        val callback=playback ?: return
-        playback=null
-        runCatching {audio.unregisterAudioPlaybackCallback(callback)}
+        if(!active)return
+        active=false
         runCatching {unlisten?.invoke()}
         unlisten=null
     }

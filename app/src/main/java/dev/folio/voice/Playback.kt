@@ -32,8 +32,7 @@ class Playback:MediaBrowserService(),MessageClient.OnMessageReceivedListener {
     private var callRecovery:Job?=null
     private val monitor by lazy {
         InterruptionMonitor(audio,mainExecutor,
-            onCall={active -> interruptions.mode(active);syncInterruption()},
-            onMedia={player.pause()})
+            onCall={active -> interruptions.mode(active);syncInterruption()})
     }
     private fun syncInterruption(){
         if(interruptions.blocked && player.state.value.playing){

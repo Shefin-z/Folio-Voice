@@ -85,7 +85,7 @@ class DeviceReaderTest {
             app.dao.delete(app.player.rules.value.first {it.pattern=="Generated" && it.replacement=="Spoken"})
         }
     }
-    @Test fun videoAudioPausesEvenWithoutFocusAndDoesNotRestartTheBook(){
+    @Test fun mutedVideoWithoutFocusKeepsNarratingAndMediaFocusPauses(){
         val id=importBook(fixture("Long"))
         startLibrary()
         val player=app.player
@@ -105,14 +105,10 @@ class DeviceReaderTest {
         try {
             assertEquals(samples.size,track.write(samples,0,samples.size))
             track.play()
-            waitFor("No-focus video mixed with narration",5){!player.state.value.playing}
+            val start=player.state.value.pos
+            waitFor("Narration stopped during muted video",15){player.state.value.pos>start && player.state.value.playing}
         } finally {track.release()}
-        val paused=player.state.value.pos
-        SystemClock.sleep(1500)
-        assertFalse(player.state.value.playing)
-        assertEquals(paused,player.state.value.pos)
-        instrument.runOnMainSync {player.play()}
-        waitFor("Manual resume failed"){player.state.value.pos>paused && player.state.value.playing}
+        assertTrue(player.state.value.playing)
         val request=android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(movie).setOnAudioFocusChangeListener { }.build()
         try {
