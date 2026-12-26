@@ -56,12 +56,20 @@ class MainActivity:ComponentActivity(){
     var importChoices by mutableStateOf<List<Pair<Uri,String>>>(emptyList())
     var importError by mutableStateOf<String?>(null)
     var importing by mutableStateOf(false)
+    var previewChapter by mutableStateOf<Chapter?>(null)
+    fun browseChapter(chapter:Chapter){
+        previewChapter=chapter.takeUnless {it.start==app.player.state.value.chapter?.start}
+        nav(Page.Reader)
+    }
     var fullScreen by mutableStateOf(false)
     var originalPdf by mutableStateOf(false)
     fun nav(to:Page){
         if(screen==to) return
         fullScreen=false
-        if(to==Page.Library) stack.clear()
+        if(to==Page.Library){
+            previewChapter=null
+            stack.clear()
+        }
         else if(to==Page.Reader || (to in readingPages && app.player.state.value.book!=null)){
             stack.clear()
             stack.add(Page.Library)
@@ -69,7 +77,10 @@ class MainActivity:ComponentActivity(){
         else stack.add(screen)
         screen=to
     }
-    fun back(){ screen=stack.removeLastOrNull() ?: Page.Library }
+    fun back(){
+        screen=stack.removeLastOrNull() ?: Page.Library
+        if(screen==Page.Library) previewChapter=null
+    }
     fun message(s:String){Toast.makeText(this,s,Toast.LENGTH_LONG).show()}
     fun task(body:suspend ()->Unit) {
         app.scope.launch {
@@ -79,6 +90,7 @@ class MainActivity:ComponentActivity(){
     }
     fun open(id:String,at:Int?=null,play:Boolean=false) {
         if(!app.directory(id).resolve("0.txt").exists()){message("Add the original file again to reconnect this book."); return}
+        previewChapter=null
         if(app.player.state.value.book?.id!=id) originalPdf=false
         app.player.open(id,play,at)
         nav(Page.Reader)
@@ -119,7 +131,10 @@ class MainActivity:ComponentActivity(){
     }
     override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); handle(intent) }
     private fun handle(i:Intent){
-        if(i.getBooleanExtra("reader",false)) nav(Page.Reader)
+        if(i.getBooleanExtra("reader",false)){
+            previewChapter=null
+            nav(Page.Reader)
+        }
         when(i.action){
             Intent.ACTION_VIEW -> i.data?.let { files(listOf(it)) }
             Intent.ACTION_SEND -> {
@@ -294,23 +309,29 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
 
 @Composable fun MainActivity.FloatingPlay(modifier:Modifier=Modifier){
     val playing by app.player.playingState.collectAsStateWithLifecycle()
+    val bookId=chrome().book?.id
+    val preview=previewChapter?.takeIf {screen==Page.Reader && it.book==bookId}
+    val controlsPlaying=playing && preview==null
     val notify=rememberLauncherForActivityResult(RequestPermission()){}
     var asked by rememberSaveable {mutableStateOf(false)}
     FloatingActionButton(
         onClick={
-            if(!playing && !asked && Build.VERSION.SDK_INT>=33 &&
+            if(!controlsPlaying && !asked && Build.VERSION.SDK_INT>=33 &&
                 androidx.core.content.ContextCompat.checkSelfPermission(this,android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
                 asked=true;notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
-            app.player.toggle()
+            if(preview!=null){
+                previewChapter=null
+                app.player.seek(preview.start,true)
+            } else app.player.toggle()
         },
         shape=CircleShape,
         containerColor=Color(0xfff08b7b),
         contentColor=Color(0xff281b1a),
-        modifier=modifier.size(54.dp).alpha(if(playing) .45f else 1f),
+        modifier=modifier.size(54.dp).alpha(if(controlsPlaying) .45f else 1f),
         elevation=FloatingActionButtonDefaults.elevation(defaultElevation=3.dp)
     ){
-        Icon(if(playing) icons.Pause else icons.PlayArrow,if(playing) "Pause" else "Play",Modifier.size(25.dp))
+        Icon(if(controlsPlaying) icons.Pause else icons.PlayArrow,if(controlsPlaying) "Pause" else "Play",Modifier.size(25.dp))
     }
 }
 
@@ -336,10 +357,10 @@ val reading @Composable get()=player.state.collectAsStateWithLifecycle().value
             DropdownMenu(menu,{menu=false}){
                 if(screen==Page.Reader) DropdownMenuItem({Text("Full screen")},{menu=false;fullScreen=true},
                     leadingIcon={Icon(icons.Fullscreen,null)})
-                DropdownMenuItem({Text("Previous sentence")},{menu=false;n.step(-1)})
-                DropdownMenuItem({Text("Next sentence")},{menu=false;n.step(1)})
-                DropdownMenuItem({Text("Rewind 30 seconds")},{menu=false;n.skip(-1)})
-                DropdownMenuItem({Text("Forward 30 seconds")},{menu=false;n.skip(1)})
+                DropdownMenuItem({Text("Previous sentence")},{menu=false;previewChapter=null;n.step(-1)})
+                DropdownMenuItem({Text("Next sentence")},{menu=false;previewChapter=null;n.step(1)})
+                DropdownMenuItem({Text("Rewind 30 seconds")},{menu=false;previewChapter=null;n.skip(-1)})
+                DropdownMenuItem({Text("Forward 30 seconds")},{menu=false;previewChapter=null;n.skip(1)})
                 if(r.chapter?.page?.let {it>=0}==true) DropdownMenuItem(
                     {Text(if(originalPdf) "Text reflow" else "Original PDF")},{menu=false;originalPdf=!originalPdf;nav(Page.Reader)})
                 listOf(Page.Marks,Page.Rules,Page.Audio,Page.Settings).forEach {target ->

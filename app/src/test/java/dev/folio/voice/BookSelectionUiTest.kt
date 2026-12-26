@@ -1,6 +1,7 @@
 package dev.folio.voice
 
 import androidx.compose.ui.test.*
+import androidx.datastore.preferences.core.edit
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -85,11 +86,15 @@ class BookSelectionUiTest {
         ui.onNode(hasText(chapters.first().title) and hasText("Currently reading")).assertIsSelected()
         ui.onNode(hasText(chapters.first().title) and hasText("${100/chapters.first().size}% read")).assertExists()
         ui.onNode(hasText(chapters[1].title) and hasText("0% read")).assertExists()
+        val savedPosition=a.app.player.state.value.pos
         ui.onNodeWithText(chapters[1].title).performClick()
-        ui.waitUntil(10000){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10));a.app.player.state.value.chapter?.start==chapters[1].start}
+        ui.waitUntil(10000){a.previewChapter?.start==chapters[1].start}
+        assertEquals(savedPosition,a.app.player.state.value.pos)
+        assertFalse(a.app.player.state.value.playing)
+        ui.onNodeWithContentDescription("Play").assertExists()
         ui.runOnUiThread {a.nav(Page.Contents)}
-        ui.onNode(hasText(chapters[1].title) and hasText("Currently reading")).assertIsSelected()
-        ui.onNodeWithText(chapters.first().title).assertIsNotSelected()
+        ui.onNode(hasText(chapters.first().title) and hasText("Currently reading")).assertIsSelected()
+        ui.onNodeWithText(chapters[1].title).assertIsNotSelected()
         ui.onNode(hasText(chapters.first().title) and hasText("${100/chapters.first().size}% read")).assertExists()
         ui.onNodeWithText("Read").performClick()
         // Test the actual horizontal gesture against the reader, away from the play button.
@@ -97,6 +102,43 @@ class BookSelectionUiTest {
             swipe(start=center.copy(x=width*.8f),end=center.copy(x=width*.2f),durationMillis=300)
         }
         ui.waitUntil(5000){a.screen==Page.Sleep}
+    }
+    @Test fun remainingTimeTracksTheBookAndSpeedDuringPreview(){
+        val a=ui.activity
+        val id=runBlocking(Dispatchers.IO){
+            a.app.settings.edit { it[androidx.datastore.preferences.core.stringPreferencesKey("language")]="en-US" }
+            a.app.importer.add(shared="Chapter 1\n"+"a".repeat(960)+"\nChapter 2\n"+"b".repeat(950),name="Timing.txt")
+        }
+        fun await(condition:()->Boolean){
+            ui.waitUntil(10000){
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10))
+                condition()
+            }
+        }
+        fun estimate(minutes:Int){
+            await {ui.onAllNodesWithText("0 h $minutes min remaining").fetchSemanticsNodes().isNotEmpty()}
+        }
+        val player=a.app.player
+        ui.runOnUiThread {a.open(id)}
+        await {player.state.value.book?.id==id}
+        ui.runOnUiThread {a.nav(Page.Contents)}
+        estimate(3)
+        ui.runOnUiThread {player.seek(1)}
+        await {player.state.value.pos==1}
+        estimate(2)
+        ui.runOnUiThread {a.app.set("speed.en-US",200)}
+        estimate(1)
+        ui.onNodeWithText("Chapter 2").performClick()
+        await {ui.onAllNodesWithText("b".repeat(950)).fetchSemanticsNodes().isNotEmpty()}
+        assertEquals(1,player.state.value.pos)
+        ui.onNodeWithContentDescription("Previous chapter").performClick()
+        assertNull(a.previewChapter)
+        assertEquals(1,player.state.value.pos)
+        ui.onNodeWithContentDescription("Next chapter").performClick()
+        ui.onNodeWithContentDescription("Play").performClick()
+        await {player.state.value.chapter?.title=="Chapter 2"}
+        assertTrue(player.state.value.playing)
+        ui.runOnUiThread {player.pause()}
     }
     @Test fun folderImportOnlyImportsCheckedBooks(){
         val a=ui.activity

@@ -62,7 +62,24 @@ private data class SentenceChoice(val pos:Int,val text:String,val word:String,va
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun MainActivity.ReaderView(){
     val n=player
-    val r by n.textState.collectAsStateWithLifecycle()
+    val active by n.textState.collectAsStateWithLifecycle()
+    val preview=previewChapter?.takeIf {it.book==active.book?.id}
+    val r=if(preview==null) active else key(preview.book,preview.start){
+        val lines by produceState<List<String>?>(null){
+            value=withContext(Dispatchers.IO){
+                try {
+                    app.directory(preview.book).linesAt(preview)
+                } catch(e:java.io.IOException){
+                    null
+                }
+            }
+            if(value==null){
+                previewChapter=null
+                message("Unable to open this chapter")
+            }
+        }
+        active.copy(lines=lines.orEmpty(),pos=preview.start,waiting=false,loading=lines==null)
+    }
     val p=options
     val book=r.book
     val chapter=r.chapter
@@ -87,16 +104,16 @@ private data class SentenceChoice(val pos:Int,val text:String,val word:String,va
     val ink=if(sepia) Color(0xff3e3127) else colors.onSurface
     val highlight=if(sepia) Color(0xffd7c1e2) else colors.secondaryContainer
     val chapterIndex=remember(r.chapters,chapter.start){r.chapters.binarySearchBy(chapter.start){it.start}}
-    val canPrevious=remember(r.chapters,chapter.start){r.chapters.any {!it.excluded && it.start<chapter.start}}
-    val canNext=remember(r.chapters,chapter.start){r.chapters.any {!it.excluded && it.start>chapter.start}}
+    val previous=remember(r.chapters,chapter.start){r.chapters.lastOrNull {!it.excluded && it.start<chapter.start}}
+    val next=remember(r.chapters,chapter.start){r.chapters.firstOrNull {!it.excluded && it.start>chapter.start}}
     Column(Modifier.fillMaxSize().background(bg)){
         if(!fullScreen) Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
-            IconButton({n.chapter(-1)},enabled=canPrevious,modifier=Modifier.size(34.dp)){
+            IconButton({previous?.let(::browseChapter)},enabled=previous!=null,modifier=Modifier.size(34.dp)){
                 Icon(icons.FirstPage,"Previous chapter",Modifier.size(19.dp))
             }
             Text("${chapterIndex+1}. ${chapter.title}",Modifier.weight(1f).clickable {nav(Page.Contents)}.padding(vertical=8.dp),
                 color=colors.primary,maxLines=1,textAlign=TextAlign.Center,overflow=TextOverflow.Ellipsis,fontSize=12.sp)
-            IconButton({n.chapter(1)},enabled=canNext,modifier=Modifier.size(34.dp)){
+            IconButton({next?.let(::browseChapter)},enabled=next!=null,modifier=Modifier.size(34.dp)){
                 Icon(icons.LastPage,"Next chapter",Modifier.size(19.dp))
             }
         }
@@ -151,16 +168,16 @@ private data class SentenceChoice(val pos:Int,val text:String,val word:String,va
                         val active=((selected?.pos ?: r.pos)-start).takeIf {it in lines.indices} ?: -1
                         ReadingParagraph(lines,start,active,highlight,ink,selected!=null || p.on("highlight",true),
                             follow,if(heading) 20 else font,fontFamily,spacing,if(heading) 18 else paragraphGap,heading,
-                            onSelect={n.seek(it)},onMenu={selected=it})
+                            onSelect={previewChapter=null;n.seek(it)},onMenu={selected=it})
                     }
-                    if(canNext) item {TextButton({n.chapter(1)}){Text("Next chapter →")}}
+                    if(next!=null) item {TextButton({browseChapter(next)}){Text("Next chapter →")}}
                 }
             }
         }
     }
     selected?.let {choice ->
         SentenceMenu(choice.point,fullScreen,{selected=null},
-            read={n.seek(choice.pos,true)}, bookmark={mark=choice.pos},
+            read={previewChapter=null;n.seek(choice.pos,true)}, bookmark={mark=choice.pos},
             pronounce={pronunciation=choice.word},
             copy={
                 getSystemService(android.content.ClipboardManager::class.java)
@@ -269,10 +286,49 @@ private data class SentenceChoice(val pos:Int,val text:String,val word:String,va
     }
 }
 
+@Composable private fun MainActivity.bookMinutesRemaining(r:Reading):Long? {
+    val book=r.book ?: return null
+    if(r.done) return 0
+    val current=r.chapter ?: return null
+    val directory=app.directory(book.id)
+    val lengths by produceState<Map<Int,Long>?>(null){
+        value=withContext(Dispatchers.IO){
+            try {
+                r.chapters.associate { chapter ->
+                    ensureActive()
+                    val count=directory.resolve("${chapter.start}.txt").useLines { lines ->
+                        lines.sumOf {it.length.toLong()}
+                    }
+                    chapter.start to count
+                }
+            } catch(e:java.io.IOException){
+                null
+            }
+        }
+    }
+    val later=remember(lengths,r.chapters,current.start){
+        lengths?.let { counts ->
+            r.chapters.sumOf { chapter ->
+                if(chapter.excluded || chapter.start<=current.start) 0L else counts.getValue(chapter.start)
+            }
+        }
+    }
+    val remaining=remember(r.lines){
+        LongArray(r.lines.size+1).apply {
+            for(i in r.lines.indices.reversed()) this[i]=this[i+1]+r.lines[i].length
+        }
+    }
+    val speed=options.num("speed.${player.lang}",100).coerceAtLeast(1)
+    val within=if(current.excluded) 0L else remaining.getOrElse(r.index){0L}
+    // Use the reader's existing 16 characters per second at normal speed.
+    return later?.let { kotlin.math.ceil((it+within)*100.0/(16.0*speed*60.0)).toLong() }
+}
+
 @Composable fun MainActivity.Contents(){
     val r=reading
     val n=player
     val book=r.book ?: return
+    val minutes=key(book.id){bookMinutesRemaining(r)}
     val activeIndex=r.chapters.binarySearchBy(r.chapter?.start ?: -1){it.start}
     val completeStored=remember(r.chapters){r.chapters.count {it.readCount==it.size}}
     val activeChapter=r.chapter
@@ -296,6 +352,8 @@ private data class SentenceChoice(val pos:Int,val text:String,val word:String,va
                     Text("${(r.progress*100).toInt()}% of book read · $completed of ${r.chapters.size} chapters complete",
                         color=colors.primary,fontSize=11.sp,lineHeight=15.sp)
                     FolioProgress(r.progress,Modifier.fillMaxWidth())
+                    if(minutes!=null) Text("${minutes/60} h ${minutes%60} min remaining",
+                        color=colors.onSurfaceVariant,fontSize=11.sp)
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top=20.dp,bottom=10.dp),horizontalArrangement=Arrangement.SpaceBetween){
@@ -310,7 +368,7 @@ private data class SentenceChoice(val pos:Int,val text:String,val word:String,va
             val pct=(100L*count/c.size.coerceAtLeast(1)).toInt()
             Row(Modifier.fillMaxWidth().padding(vertical=3.dp).clip(RoundedCornerShape(8.dp))
                 .background(if(current) colors.secondaryContainer else Color.Transparent)
-                .semantics {selected=current}.clickable {n.seek(c.start);nav(Page.Reader)}
+                .semantics {selected=current}.clickable {browseChapter(c)}
                 .padding(start=7.dp,end=5.dp,top=11.dp,bottom=11.dp),verticalAlignment=Alignment.CenterVertically){
                 Text((i+1).toString().padStart(2,'0'),Modifier.width(31.dp),fontSize=12.sp,color=colors.onSurfaceVariant)
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){

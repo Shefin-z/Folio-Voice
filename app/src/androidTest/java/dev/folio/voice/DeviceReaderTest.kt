@@ -167,6 +167,33 @@ class DeviceReaderTest {
             waitFor("Wrong PDF page"){app.player.state.value.chapter?.page==i-1}
         }
     }
+    @Test fun previewDoesNotInterruptLiveNarration(){
+        val text="Chapter 1\n"+"The quiet river passes the trees on the way to the sea.\n".repeat(100)+
+            "Chapter 2\n"+"A different story begins here.\n".repeat(30)
+        val id=runBlocking(Dispatchers.IO){app.importer.add(shared=text,name="Preview.txt")}
+        created.add(id)
+        startLibrary()
+        val player=app.player
+        instrument.runOnMainSync {player.changeEngine("com.reecedunn.espeak")}
+        waitFor("Engine did not initialize"){!player.speech.catalog.value.loading}
+        runBlocking {app.set("language","en-US").join();app.set("speed.en-US",140).join()}
+        scenario!!.onActivity {it.open(id,play=true)}
+        waitFor("Narration did not start"){player.state.value.pos>0 && player.state.value.playing}
+        val service=player.service
+        val second=player.state.value.chapters[1]
+        device.wait(Until.findObject(By.text("Contents")),10000).click()
+        device.wait(Until.findObject(By.text("Chapter 2")),10000).click()
+        assertTrue(device.wait(Until.hasObject(By.text("2. Chapter 2")),10000))
+        val before=player.state.value.pos
+        waitFor("Narration stalled while previewing"){player.state.value.pos>before}
+        assertTrue(player.state.value.playing)
+        assertTrue(player.state.value.pos<second.start)
+        assertSame(service,player.service)
+        runBlocking {app.progressWriter.flush();assertTrue(app.dao.book(id)!!.pos<second.start)}
+        device.wait(Until.findObject(By.desc("Play")),10000).click()
+        waitFor("Play did not start the previewed chapter"){player.state.value.pos>second.start && player.state.value.playing}
+        assertSame(service,player.service)
+    }
     @Test fun narrationWhileBackgroundedAndScreenOff(){
         val id=importBook(fixture("Long"))
         startLibrary()

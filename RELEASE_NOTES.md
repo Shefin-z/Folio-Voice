@@ -1,1 +1,5 @@
-Folio Voice 1.0.8 removes automatic pauses based solely on another player being active. Calls and Android audio focus interruptions are still handled. Android does not reveal whether another app has muted its player, so muted apps that take audio focus can still interrupt narration.
+Folio Voice 1.0.9 lets you browse chapters while narration continues. Press Play in a chapter preview to start listening there.
+
+Contents shows the estimated time remaining for the book in hours and minutes. The estimate follows the active reading position and speech speed, and skips chapters excluded from audio.
+
+For the OPPO Find X9, install the ARM64 APK as an update.
